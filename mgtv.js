@@ -17,18 +17,20 @@ function makeTk2() {
 }
 
 function pickStream(streams) {
-  const pref = ["蓝光", "超清", "高清", "标清"];
-  for (const name of pref) {
-    for (let i = streams.length - 1; i >= 0; i--) {
-      const s = streams[i];
-      if (s && ((s.name || s.standardName || s.barName || "").includes(name))) return s;
+  const valid = (streams || []).filter((s) => s && s.url);
+  if (!valid.length) return null;
+  const pref = [/1080/, /蓝光/, /720/, /超清/, /高清/, /576/, /标清/, /480/];
+  for (const re of pref) {
+    for (let i = valid.length - 1; i >= 0; i--) {
+      const s = valid[i];
+      if (re.test(s.name || s.standardName || s.barName || "")) return s;
     }
   }
-  return streams[streams.length - 1] || streams[0];
+  return valid[valid.length - 1];
 }
 
 async function resolveMgtv(pageUrl) {
-  const m = /(\\d+)\\.html/.exec(pageUrl);
+  const m = /(\d+)\.html/.exec(pageUrl);
   if (!m) return null;
   const vid = m[1];
   const headers = {"User-Agent": PC_UA, "Referer": "https://www.mgtv.com/"};
