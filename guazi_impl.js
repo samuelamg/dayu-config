@@ -42,6 +42,29 @@ async function post(path, obj) {
   return j;
 }
 
+const CACHE_TTL = 5 * 60 * 1000;
+const cacheMem = {};
+
+function cacheGet(key) {
+  try {
+    if (typeof local !== "undefined") {
+      const v = local.get(key);
+      if (v && v.t && Date.now() - v.t < CACHE_TTL) return v.d;
+    }
+  } catch (e) {}
+  const m = cacheMem[key];
+  if (m && Date.now() - m.t < CACHE_TTL) return m.d;
+  return null;
+}
+
+function cacheSet(key, d) {
+  const v = {t: Date.now(), d};
+  cacheMem[key] = v;
+  try {
+    if (typeof local !== "undefined") local.set(key, v);
+  } catch (e) {}
+}
+
 function vod(it) {
   return {
     vod_id: String(it.vod_id),
@@ -59,24 +82,38 @@ export function __jsEvalReturn() {
       return JSON.stringify({class: CATS});
     },
     async homeVod() {
+      const cached = cacheGet("g_home");
+      if (cached) return cached;
       const r = await post("/H5/Category/GetChoiceList", {pid: "1", pageSize: 24, page: 1});
       const list = (r && r.list || []).map(vod);
-      return JSON.stringify({list});
+      const out = JSON.stringify({list});
+      if (list.length) cacheSet("g_home", out);
+      return out;
     },
     async category(tid, pg) {
       const page = parseInt(pg || "1") || 1;
+      const ck = "g_cat_" + tid + "_" + page;
+      const cached = cacheGet(ck);
+      if (cached) return cached;
       const r = await post("/H5/Category/GetChoiceList", {pid: String(tid), pageSize: 24, page});
       const list = (r && r.list || []).map(vod);
       const total = r && r.total ? Number(r.total) : list.length;
       const pagecount = Math.max(1, Math.ceil(total / 24));
-      return JSON.stringify({page, pagecount, limit: 24, total, list});
+      const out = JSON.stringify({page, pagecount, limit: 24, total, list});
+      if (list.length) cacheSet(ck, out);
+      return out;
     },
     async search(wd, quick, pg) {
       return JSON.stringify({list: []});
     },
     async detail(id) {
-      const info = await post("/H5/Resource/GetVodInfo", {vod_id: String(id)});
-      const pl = await post("/H5/Resource/GetOnePlayList", {vod_id: String(id), pageSize: 10000, page: 1});
+      const ck = "g_detail_" + id;
+      const cached = cacheGet(ck);
+      if (cached) return cached;
+      const [info, pl] = await Promise.all([
+        post("/H5/Resource/GetVodInfo", {vod_id: String(id)}),
+        post("/H5/Resource/GetOnePlayList", {vod_id: String(id), pageSize: 10000, page: 1}),
+      ]);
       const vi = (info && info.vodInfo) || {};
       const urls = (pl && pl.urls) || [];
       const playUrl = urls.map(u => (u.name || "正片") + "$" + u.url).join("#");
@@ -92,7 +129,9 @@ export function __jsEvalReturn() {
         vod_play_from: "瓜子",
         vod_play_url: playUrl,
       };
-      return JSON.stringify({list: [v]});
+      const out = JSON.stringify({list: [v]});
+      if (v.vod_name || playUrl) cacheSet(ck, out);
+      return out;
     },
     async play(flag, id, flags) {
       return JSON.stringify({parse: 0, url: id, header: {"User-Agent": UA, "Referer": "https://gz360.tv/"}});

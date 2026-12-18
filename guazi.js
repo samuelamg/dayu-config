@@ -1,7 +1,8 @@
-import {Spider, net, md5X, joinUrl} from "catvod";
+import {Spider, net, md5X, joinUrl, local} from "catvod";
 globalThis.req = (url, opts) => net.req(url, opts);
 globalThis.md5X = md5X;
 globalThis.joinUrl = joinUrl;
+globalThis.local = local;
 import * as _m from "./guazi_impl.js";
 const impl = _m.__jsEvalReturn ? _m.__jsEvalReturn() : (typeof _m.default === "function" ? _m.default() : _m.default);
 const parse = (r) => { if (typeof r === "string") { try { return JSON.parse(r); } catch (e) { return {}; } } return r || {}; };
