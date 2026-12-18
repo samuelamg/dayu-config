@@ -1,6 +1,6 @@
 // 瓜子影视（新版 H5 API）catvod JS spider
 // 逆向来源：gz360.tv Nuxt bundle；AES-128-CBC key/iv 同 Gz360；请求 hex 密文放 JSON {params}，响应 data 为 hex 密文
-import "assets://js/lib/crypto-js.js";
+import "https://samuelamg.github.io/dayu-config/lib/js/crypto-js.js";
 
 const HOST = "https://haiwaiapi.1fc8ab0.com";
 const KEY = CryptoJS.enc.Utf8.parse("181cc88340ae5b2b");
