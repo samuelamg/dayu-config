@@ -957,18 +957,49 @@ function videoItems(j) {
   return out;
 }
 
-function pageBody(tid, pg) {
+// FongMi extend key -> 腾讯 filter_url 参数名，顺序与原 drpy 规则 filter_url 一致
+const FILTER_PARAM_MAP = [
+  ["sort", "sort"],
+  ["iyear", "iyear"],
+  ["year", "year"],
+  ["type", "itype"],
+  ["feature", "ifeature"],
+  ["area", "iarea"],
+  ["itrailer", "itrailer"],
+  ["sex", "gender"],
+];
+
+function buildFilterParams(tid, extend) {
+  const e = (extend && typeof extend === "object") ? extend : {};
+  const allowed = (FILTERS[String(tid)] || []).map((g) => g.key);
+  const vals = {sort: "75", iyear: "-1", year: "-1", itype: "-1", ifeature: "-1", iarea: "-1", itrailer: "-1", gender: "-1"};
+  for (const pair of FILTER_PARAM_MAP) {
+    const key = pair[0], param = pair[1];
+    if (allowed.indexOf(key) < 0) continue;
+    let v = e[key];
+    if (v === undefined || v === null || v === "") v = param === "sort" ? "75" : "-1";
+    vals[param] = String(v);
+  }
+  return FILTER_PARAM_MAP.map((pair) => pair[1] + "=" + encodeURIComponent(vals[pair[1]])).join("&");
+}
+
+function pageContextKey(tid, filterParams) {
+  return "page_context_" + tid + "_" + filterParams;
+}
+
+function pageBody(tid, pg, filterParams) {
+  const fp = filterParams || "sort=75";
   const body = {
     page_params: {
       channel_id: String(tid),
-      filter_params: "sort=75",
+      filter_params: fp,
       page_type: "channel_operation",
       page_id: "channel_list_second_page",
     },
   };
   if (pg > 1) {
     try {
-      const ctx = local.get("page_context_" + tid);
+      const ctx = local.get(pageContextKey(tid, fp));
       if (ctx) body.page_context = typeof ctx === "string" ? ctx : JSON.stringify(ctx);
     } catch (e) {}
   }
@@ -1035,14 +1066,15 @@ export default class TxSpider extends Spider {
 
   async categoryContent(tid, pg, filter, extend) {
     const p = parseInt(pg || "1", 10) || 1;
-    let j = await postJson(PAGE_API, pageBody(tid, p));
+    const fp = buildFilterParams(tid, extend);
+    let j = await postJson(PAGE_API, pageBody(tid, p, fp));
     if (!j || !j.data) {
       // fallback: try first page context-less
-      j = await postJson(PAGE_API, {page_params: {channel_id: String(tid), filter_params: "sort=75", page_type: "channel_operation", page_id: "channel_list_second_page"}});
+      j = await postJson(PAGE_API, {page_params: {channel_id: String(tid), filter_params: fp, page_type: "channel_operation", page_id: "channel_list_second_page"}});
     }
     const list = videoItems(j);
     if (j && j.data && j.data.has_next_page && j.data.next_page_context) {
-      try { local.set("page_context_" + tid, JSON.stringify(j.data.next_page_context)); } catch (e) {}
+      try { local.set(pageContextKey(tid, fp), JSON.stringify(j.data.next_page_context)); } catch (e) {}
     }
     return {page: p, pagecount: list.length ? p + 1 : p, limit: 20, total: list.length, list};
   }
