@@ -6,6 +6,8 @@ const HOST = "https://haiwaiapi.1fc8ab0.com";
 const KEY = CryptoJS.enc.Utf8.parse("181cc88340ae5b2b");
 const IV = CryptoJS.enc.Utf8.parse("4423d1e2773476ce");
 const UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36";
+const PLAY_HEADERS = {"User-Agent": UA, "Referer": "https://gz360.tv/"};
+const PROBE_TIMEOUT = 5000;
 
 const CATS = [
   {type_id: "1", type_name: "热门推荐"},
@@ -99,6 +101,105 @@ function searchVod(it) {
 
 const SEARCH_PAGE_SIZE = 24;
 
+// 播放 id 编码：携带 vod_id/vurl_id/集名/主地址/同集备用地址，旧版原始 URL id 仍兼容
+function b64urlEncode(s) {
+  try {
+    return CryptoJS.enc.Utf8.parse(String(s)).toString(CryptoJS.enc.Base64)
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  } catch (e) { return ""; }
+}
+
+function b64urlDecode(s) {
+  try {
+    let t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    return CryptoJS.enc.Base64.parse(t).toString(CryptoJS.enc.Utf8);
+  } catch (e) { return ""; }
+}
+
+function encodePlayId(meta) {
+  try { return "gz2:" + b64urlEncode(JSON.stringify(meta)); } catch (e) { return meta.u || ""; }
+}
+
+function decodePlayId(raw) {
+  const s = String(raw || "");
+  if (s.indexOf("gz2:") !== 0) return null;
+  try {
+    const o = JSON.parse(b64urlDecode(s.slice(4)));
+    return o && typeof o === "object" ? o : null;
+  } catch (e) { return null; }
+}
+
+// 轻量探测直链：GET + Range 1 字节（CDN 返回 206，不拉整段视频），超时 5s
+async function probeOnce(url) {
+  try {
+    const res = await req(url, {
+      headers: Object.assign({}, PLAY_HEADERS, {"Range": "bytes=0-0"}),
+      timeout: PROBE_TIMEOUT,
+    });
+    if (!res || res.error) return {ok: false, status: 0, reason: "error"};
+    const code = Number(res.code || 0);
+    if (code >= 200 && code < 300) return {ok: true, status: code};
+    return {ok: false, status: code, reason: "status"};
+  } catch (e) {
+    return {ok: false, status: 0, reason: "timeout"};
+  }
+}
+
+// 403/404/超时/网络异常/5xx 重试一次
+async function probeWithRetry(url) {
+  let r = await probeOnce(url);
+  if (r.ok) return r;
+  const retry = !r.status || r.status === 403 || r.status === 404 || r.status === 408 || r.status === 429 || r.status >= 500;
+  if (!retry) return r;
+  return await probeOnce(url);
+}
+
+async function findPlayable(primary, backups, meta) {
+  const tried = new Set();
+  const result = {url: primary, verified: false};
+  const add = (u, list) => {
+    if (typeof u !== "string") return;
+    u = u.trim();
+    if (!/^https?:\/\//i.test(u) || tried.has(u)) return;
+    tried.add(u);
+    list.push(u);
+  };
+  const list = [];
+  add(primary, list);
+  (Array.isArray(backups) ? backups : []).forEach((u) => add(u, list));
+
+  // 1) 先探测详情主地址 + 同集备用地址
+  for (const u of list) {
+    const pr = await probeWithRetry(u);
+    if (pr.ok) return {url: u, verified: true};
+  }
+
+  // 2) 详情候选都不通时，play 时重新请求 GetOnePlayList 取新地址
+  const vodId = meta && (meta.v || meta.vod_id);
+  if (vodId) {
+    let fresh = null;
+    try {
+      fresh = await post("/H5/Resource/GetOnePlayList", {vod_id: String(vodId), pageSize: 10000, page: 1});
+    } catch (e) {}
+    const urls = (fresh && Array.isArray(fresh.urls)) ? fresh.urls : [];
+    const freshList = [];
+    if (meta.i != null) {
+      urls.filter((x) => String(x.vurl_id) === String(meta.i)).forEach((x) => add(x && x.url, freshList));
+    }
+    if (meta.n) {
+      urls.filter((x) => (x.name || "正片") === meta.n).forEach((x) => add(x && x.url, freshList));
+    }
+    if (freshList.length) result.url = freshList[0];
+    for (const u of freshList) {
+      const pr = await probeWithRetry(u);
+      if (pr.ok) return {url: u, verified: true};
+    }
+  }
+  // 全部探测失败（如 CDN 节点临时异常/探测超时）：保守返回最新可用候选，仍保持 parse:0 直链
+  return result;
+}
+
 export function __jsEvalReturn() {
   return {
     async init(ext) {},
@@ -160,8 +261,19 @@ export function __jsEvalReturn() {
         post("/H5/Resource/GetOnePlayList", {vod_id: String(id), pageSize: 10000, page: 1}),
       ]);
       const vi = (info && info.vodInfo) || {};
-      const urls = (pl && pl.urls) || [];
-      const playUrl = urls.map(u => (u.name || "正片") + "$" + u.url).join("#");
+      const urls = ((pl && pl.urls) || []).filter((u) => u && u.url);
+      const nameOf = (u) => u.name || "正片";
+      // 同名条目视为同一集的可替换地址（接口无显式多线路字段）
+      const byName = {};
+      urls.forEach((u) => {
+        const n = nameOf(u);
+        (byName[n] = byName[n] || []).push(u.url);
+      });
+      const playUrl = urls.map((u) => {
+        const n = nameOf(u);
+        const backups = (byName[n] || []).filter((x) => x !== u.url).slice(0, 3);
+        return n + "$" + encodePlayId({v: String(id), i: u.vurl_id, n, u: u.url, b: backups});
+      }).join("#");
       const v = {
         vod_id: String(id),
         vod_name: vi.vod_name || "",
@@ -179,7 +291,15 @@ export function __jsEvalReturn() {
       return out;
     },
     async play(flag, id, flags) {
-      return JSON.stringify({parse: 0, url: id, header: {"User-Agent": UA, "Referer": "https://gz360.tv/"}});
+      const raw = String(id || "");
+      // 兼容旧版原始 URL id；新版 id 为 gz2: 前缀 base64 JSON（含详情元数据）
+      const meta = decodePlayId(raw);
+      const directUrl = meta ? String(meta.u || "") : raw;
+      if (!/^https?:\/\//i.test(directUrl)) {
+        return JSON.stringify({parse: 0, url: raw, header: PLAY_HEADERS});
+      }
+      const picked = await findPlayable(directUrl, meta && meta.b, meta);
+      return JSON.stringify({parse: 0, url: picked.url || directUrl, header: PLAY_HEADERS});
     },
   };
 }
