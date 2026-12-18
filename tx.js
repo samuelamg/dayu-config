@@ -1228,6 +1228,8 @@ export default class TxSpider extends Spider {
     const pageUrl = String(id || "").split("?")[0];
     const resolved = await resolveParse(pageUrl);
     if (resolved) return {parse: 0, url: resolved.url, header: resolved.header};
-    return {parse: 0, url: pageUrl, header: {}};
+    // 解析全部失败：pageUrl 是腾讯 HTML 网页地址，不能当 parse:0 直链（会报容器 unsupported），
+    // 交回 FongMi 用 WebView/解析器嗅探兜底
+    return {parse: 1, url: pageUrl, header: {}};
   }
 }

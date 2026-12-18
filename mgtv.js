@@ -1400,7 +1400,24 @@ export default class MgtvSpider extends Spider {
     const raw = String(id || "");
     if (raw.indexOf("hotplay:") === 0) {
       const resolved = await resolveHotPlay(raw);
-      return resolved || {parse: 0, url: "", header: {}};
+      if (resolved) return resolved;
+      // 解析全部失败时不能返回 {parse:0, url:""}（空 URL 直链会被播放器当媒体地址导致 unsupported）；
+      // 尽量从 payload 还原可嗅探的原始 http 地址交给 FongMi WebView/解析器（parse:1）
+      let fbUrl = "";
+      const fbHeader = {};
+      try {
+        const o = parseJson(b64decode(raw.slice(8)));
+        if (o) {
+          if (o.a) fbHeader["User-Agent"] = o.a;
+          if (o.r) fbHeader["Referer"] = o.r;
+          const u = String(o.u || "").trim();
+          const r = String(o.r || "").trim();
+          if (/^https?:\/\//i.test(u)) fbUrl = u;
+          else if (/^https?:\/\//i.test(r)) fbUrl = r;
+        }
+      } catch (e) {}
+      // 即使 payload 无效拿不到地址，也返回 parse:1 而非 parse:0 空 URL
+      return {parse: 1, url: fbUrl, header: fbHeader};
     }
     const pageUrl = raw.split("?")[0];
     let resolved = await resolveMgtv(pageUrl);
@@ -1413,6 +1430,9 @@ export default class MgtvSpider extends Spider {
       if (title) resolved = await resolveHot(title);
     }
     if (resolved) return resolved;
-    return {parse: 0, url: pageUrl, header: {}};
+    // resolveMgtv 与热门源兜底均失败：pageUrl 为有效网页地址时交给 FongMi WebView/解析器嗅探（parse:1），
+    // 不能把 HTML 网页当 parse:0 直链
+    if (/^https?:\/\//i.test(pageUrl)) return {parse: 1, url: pageUrl, header: {}};
+    return {parse: 1, url: "", header: {}};
   }
 }
