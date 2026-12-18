@@ -27,19 +27,22 @@ function aesDec(hex) {
 }
 
 async function post(path, obj) {
-  const res = await req(HOST + path, {
-    method: "post",
-    body: JSON.stringify({params: aesEnc(obj)}),
-    headers: {"User-Agent": UA, "Content-Type": "application/json"},
-    timeout: 15000,
-  });
-  if (!res || !res.content) return null;
-  let j;
-  try { j = JSON.parse(res.content); } catch (e) { return null; }
-  if (j && typeof j.data === "string" && j.data.length > 20) {
-    try { return JSON.parse(aesDec(j.data)); } catch (e) { return null; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await req(HOST + path, {
+      method: "post",
+      body: JSON.stringify({params: aesEnc(obj)}),
+      headers: {"User-Agent": UA, "Content-Type": "application/json"},
+      timeout: 15000,
+    });
+    if (!res || !res.content) continue;
+    let j;
+    try { j = JSON.parse(res.content); } catch (e) { continue; }
+    if (j && typeof j.data === "string" && j.data.length > 20) {
+      try { return JSON.parse(aesDec(j.data)); } catch (e) { continue; }
+    }
+    return j;
   }
-  return j;
+  return null;
 }
 
 const CACHE_TTL = 5 * 60 * 1000;
