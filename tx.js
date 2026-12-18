@@ -1007,38 +1007,69 @@ function pageBody(tid, pg, filterParams) {
 }
 
 
+// 校验解析结果是否为可播放地址：排除原页面 / 腾讯网页等非媒体地址
+function isPlayableUrl(u, pageUrl) {
+  if (!u || typeof u !== "string") return false;
+  const s = u.trim();
+  if (!/^https?:\/\//i.test(s)) return false;
+  const base = s.split("#")[0].split("?")[0];
+  if (pageUrl && base === String(pageUrl).split("?")[0].split("#")[0]) return false;
+  let host = "";
+  try { host = base.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0].toLowerCase(); } catch (e) {}
+  if (/(^|\.)(v\.qq\.com|m\.qq\.com|film\.qq\.com|mgtv\.com|mgtv\.com\.cn)$/.test(host)) return false;
+  if (/\.(html?|shtml)$/i.test(base)) return false;
+  if (/\.(m3u8|mp4|ts|flv|mpd|mov|mkv|m4v|webm)(?=$|[?&#])/i.test(s)) return true;
+  if (/(m3u8|playurl|play_url|\/play\/|\.ts\b)/i.test(s)) return true;
+  // 解析接口返回的其它直链（如带签名的 CDN 播放地址）
+  return true;
+}
+
+// 解析 j.url：raw http / base64(http) / base64(ldmax.cooom 加密串)
+function decodeParseUrl(raw, pageUrl) {
+  let u = String(raw || "").trim();
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u)) {
+    let dec = "";
+    try { dec = CryptoJS.enc.Base64.parse(u).toString(CryptoJS.enc.Utf8); } catch (e) {}
+    if (dec && dec.includes("ldmax.cooom")) {
+      const rest = dec.replace(/^https?:\/\/ldmax\.cooom\//, "");
+      if (rest.length < 16) return "";
+      const key = rest.substring(0, 16).split("").reverse().join("");
+      let plain = "";
+      try {
+        const out = CryptoJS.AES.decrypt({ciphertext: CryptoJS.enc.Base64.parse(rest.substring(16))}, CryptoJS.enc.Utf8.parse(key), {iv: CryptoJS.enc.Utf8.parse(key), mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7});
+        plain = out.toString(CryptoJS.enc.Utf8);
+      } catch (e) { return ""; }
+      if (!plain) return "";
+      u = plain;
+    } else if (dec && /^https?:\/\//i.test(dec)) {
+      u = dec;
+    } else {
+      return "";
+    }
+  }
+  u = u.trim();
+  return isPlayableUrl(u, pageUrl) ? u : "";
+}
+
 async function resolveParse(pageUrl) {
   const apis = [
     "http://103.236.55.163:6565/api/index?parsesId=4&appid=10000&videoUrl=",
     "http://103.236.55.163:6565/api/index?parsesId=3&appid=10000&videoUrl=",
   ];
   for (const base of apis) {
-    const html = await getText(base + encodeURIComponent(pageUrl), {"User-Agent": UA});
-    if (!html) continue;
-    let j = null;
-    try { j = JSON.parse(html); } catch (e) { continue; }
-    if (!j || String(j.code) !== "200" || !j.url) continue;
-    let u = String(j.url);
-    if (!/^http/.test(u)) {
-      let dec = "";
-      try { dec = CryptoJS.enc.Base64.parse(u).toString(CryptoJS.enc.Utf8); } catch (e) {}
-      if (dec.includes("ldmax.cooom")) {
-        const rest = dec.replace("https://ldmax.cooom/", "");
-        if (rest.length >= 16) {
-          const key = rest.substring(0, 16).split("").reverse().join("");
-          try {
-            const out = CryptoJS.AES.decrypt({ciphertext: CryptoJS.enc.Base64.parse(rest.substring(16))}, CryptoJS.enc.Utf8.parse(key), {iv: CryptoJS.enc.Utf8.parse(key), mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7});
-            const plain = out.toString(CryptoJS.enc.Utf8);
-            if (plain) u = plain;
-          } catch (e) {}
-        } else {
-          u = rest;
-        }
-      } else if (/^https?:/.test(dec)) {
-        u = dec;
-      }
-    }
-    if (/^https?:/.test(u)) {
+    // 每个解析接口失败（网络异常/空响应/JSON 失败/code 非 200/解密失败/非播放地址）重试一次
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let html = "";
+      try {
+        html = await getText(base + encodeURIComponent(pageUrl), {"User-Agent": UA});
+      } catch (e) { html = ""; }
+      if (!html) continue;
+      let j = null;
+      try { j = JSON.parse(html); } catch (e) { continue; }
+      if (!j || String(j.code) !== "200" || !j.url) continue;
+      const u = decodeParseUrl(j.url, pageUrl);
+      if (!u) continue;
       return {url: u, header: j.UA ? {"User-Agent": String(j.UA)} : {}};
     }
   }

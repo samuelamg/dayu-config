@@ -29,32 +29,89 @@ function pickStream(streams) {
   return valid[valid.length - 1];
 }
 
+const MGTV_OK_CODES = {"0": 1, "200": 1};
+
+// 明确业务错误（如 40005 地区限制）：返回 true，调用方不重试直接回退热门源
+function hasBizError(j) {
+  if (!j || typeof j !== "object") return false;
+  if (j.code === undefined || j.code === null || j.code === "") return false;
+  return !MGTV_OK_CODES[String(j.code)];
+}
+
+// 返回 {ok, retryable, data}：网络异常/空响应/非2xx/解析失败可重试，业务错误不可重试
+async function getJsonResp(url, headers) {
+  let r = null;
+  try {
+    r = await net.req(url, {headers, timeout: 10000});
+  } catch (e) {
+    return {ok: false, retryable: true, data: null};
+  }
+  if (!r || r.error || r.code < 200 || r.code >= 300) return {ok: false, retryable: true, data: null};
+  const text = r.content || "";
+  if (!text) return {ok: false, retryable: true, data: null};
+  let j = null;
+  try { j = JSON.parse(text); } catch (e) { return {ok: false, retryable: true, data: null}; }
+  if (!j || typeof j !== "object") return {ok: false, retryable: true, data: null};
+  if (hasBizError(j)) return {ok: false, retryable: false, data: j};
+  return {ok: true, retryable: false, data: j};
+}
+
+function isMediaUrl(u) {
+  return /^https?:\/\//i.test(u || "") && /\.(m3u8|mp4|flv|ts|mpd|mov|mkv|m4v)(?=$|[?&#])/i.test(String(u));
+}
+
+// 校验解析器返回地址可播放，排除网页地址
+function isPlayableUrl(u) {
+  if (!u || typeof u !== "string") return false;
+  const s = u.trim();
+  if (!/^https?:\/\//i.test(s)) return false;
+  const base = s.split("#")[0].split("?")[0];
+  let host = "";
+  try { host = base.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0].toLowerCase(); } catch (e) {}
+  if (/(^|\.)(v\.qq\.com|m\.qq\.com|mgtv\.com|mgtv\.com\.cn)$/.test(host)) return false;
+  if (/\.(html?|shtml)$/i.test(base)) return false;
+  return true;
+}
+
+async function resolveMgtvAttempt(vid, pageUrl, headers) {
+  const tk2 = makeTk2();
+  const a = await getJsonResp("https://pcweb.api.mgtv.com/player/video?tk2=" + encodeURIComponent(tk2) + "&video_id=" + vid + "&type=pch5", headers);
+  if (!a.ok) return {result: null, retryable: a.retryable};
+  const pm2 = a.data.data && a.data.data.atc && a.data.data.atc.pm2;
+  if (!pm2) return {result: null, retryable: true};
+  const u = "https://tinker.glb.mgtv.com/player/getSource?_support=10000000&tk2=" + encodeURIComponent(tk2) + "&pm2=" + encodeURIComponent(pm2) + "&video_id=" + vid + "&type=pch5&auth_mode=1&cxid=&supportMse=1&src=intelmgtv&abroad=10&allowedRC=1";
+  const b = await getJsonResp(u, headers);
+  if (!b.ok) return {result: null, retryable: b.retryable};
+  const d = b.data.data;
+  if (!d || !Array.isArray(d.stream) || !d.stream.length) return {result: null, retryable: false};
+  const stream = pickStream(d.stream);
+  if (!stream || !stream.url) return {result: null, retryable: false};
+  let dom = d.stream_domain;
+  if (Array.isArray(dom)) dom = dom.find((x) => typeof x === "string" && /^http/.test(x));
+  if (!dom) dom = "https://pcweb.api.mgtv.com";
+  const streamUrl = joinUrl(dom, stream.url);
+  const c = await getJsonResp(streamUrl, headers);
+  if (!c.ok) return {result: null, retryable: c.retryable};
+  const finalUrl = (c.data && (c.data.info || (c.data.data && c.data.data.info))) || "";
+  if (finalUrl && /^https?:/i.test(finalUrl)) {
+    return {result: {parse: 0, url: finalUrl, header: {"User-Agent": PC_UA, "Referer": pageUrl}}, retryable: false};
+  }
+  return {result: null, retryable: true};
+}
+
 async function resolveMgtv(pageUrl) {
   const m = /(\d+)\.html/.exec(pageUrl);
   if (!m) return null;
   const vid = m[1];
   const headers = {"User-Agent": PC_UA, "Referer": "https://www.mgtv.com/"};
-  try {
-    const tk2 = makeTk2();
-    const a = parseJson(await getText("https://pcweb.api.mgtv.com/player/video?tk2=" + encodeURIComponent(tk2) + "&video_id=" + vid + "&type=pch5", headers));
-    const pm2 = a && a.data && a.data.atc && a.data.atc.pm2;
-    if (!pm2) return null;
-    const u = "https://tinker.glb.mgtv.com/player/getSource?_support=10000000&tk2=" + encodeURIComponent(tk2) + "&pm2=" + encodeURIComponent(pm2) + "&video_id=" + vid + "&type=pch5&auth_mode=1&cxid=&supportMse=1&src=intelmgtv&abroad=10&allowedRC=1";
-    const b = parseJson(await getText(u, headers));
-    const d = b && b.data;
-    if (!d || !Array.isArray(d.stream) || !d.stream.length) return null;
-    const stream = pickStream(d.stream);
-    if (!stream || !stream.url) return null;
-    let dom = d.stream_domain;
-    if (Array.isArray(dom)) dom = dom.find((x) => typeof x === "string" && /^http/.test(x));
-    if (!dom) dom = "https://pcweb.api.mgtv.com";
-    const streamUrl = joinUrl(dom, stream.url);
-    const c = parseJson(await getText(streamUrl, headers));
-    const finalUrl = c && (c.info || (c.data && c.data.info)) || "";
-    if (finalUrl && /^https?:/.test(finalUrl)) {
-      return {parse: 0, url: finalUrl, header: {"User-Agent": PC_UA, "Referer": pageUrl}};
-    }
-  } catch (e) {}
+  // 网络异常/空响应/非2xx 重试一次（重新生成 tk2）；40005 等业务错误不重试，直接走热门回退
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await resolveMgtvAttempt(vid, pageUrl, headers);
+      if (r.result) return r.result;
+      if (!r.retryable) return null;
+    } catch (e) {}
+  }
   return null;
 }
 
@@ -1013,34 +1070,72 @@ async function hotPost(path, data) {
   }
 }
 
+// 单条线路（一个播放源）尝试：直连线优先直接返回媒体地址，解析线遍历全部 parse_urls 后再退直出
+async function resolveHotRow(row) {
+  const urls = (Array.isArray(row && row.urls) ? row.urls : []).filter((u) => u && u.url);
+  if (!urls.length) return null;
+  const hdr = {};
+  if (row.ua) hdr["User-Agent"] = row.ua;
+  if (row.referer) hdr["Referer"] = row.referer;
+  const parses = (Array.isArray(row.parse_urls) ? row.parse_urls : []).filter((p) => /^http/.test(p || ""));
+  const direct = urls.filter((u) => isMediaUrl(u.url));
+  const rest = urls.filter((u) => !isMediaUrl(u.url));
+  // 直连线：m3u8/mp4 等媒体地址直接可用
+  if (direct.length) return {parse: 0, url: String(direct[0].url), header: hdr};
+  // 解析线：逐条尝试该线路的全部解析接口，再退直出 http 地址（限制条数避免太慢）
+  for (const u of rest.slice(0, 3)) {
+    const url = String(u.url || "");
+    if (!url) continue;
+    for (const p of parses) {
+      try {
+        const r = await net.req(p + url, {headers: HOT_HEADERS, timeout: 10000});
+        const j = parseJson((r && r.content) || "");
+        if (j && j.url && isPlayableUrl(j.url)) return {parse: 0, url: String(j.url), header: hdr};
+      } catch (e) {}
+    }
+    if (isMediaUrl(url)) return {parse: 0, url, header: hdr};
+  }
+  return null;
+}
+
+async function resolveHotItem(item) {
+  const d = await hotPost("/v3/home/vod_details", {vod_id: String(item.vod_id)});
+  const pl = (d && d.data && d.data.vod_play_list) || [];
+  if (!Array.isArray(pl) || !pl.length) return null;
+  // 先直连线后解析线
+  const directRows = pl.filter((row) => (Array.isArray(row.urls) ? row.urls : []).some((u) => u && isMediaUrl(u.url)));
+  const parseRows = pl.filter((row) => directRows.indexOf(row) < 0);
+  for (const row of directRows.concat(parseRows)) {
+    const r = await resolveHotRow(row);
+    if (r) return r;
+  }
+  return null;
+}
+
+function normTitle(t) {
+  return String(t || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
+}
+
 async function resolveHot(title) {
   if (!title) return null;
   try {
     const s = await hotPost("/v3/home/search", {keyword: title});
-    const list = (s && s.data && s.data.list) || [];
+    const list = ((s && s.data && s.data.list) || []).filter((x) => x && x.vod_id);
     if (!list.length) return null;
-    const item = list.find((x) => x.vod_name === title) || list[0];
-    const d = await hotPost("/v3/home/vod_details", {vod_id: String(item.vod_id)});
-    const pl = (d && d.data && d.data.vod_play_list) || [];
-    for (const row of pl) {
-      const urls = row.urls || [];
-      const parses = Array.isArray(row.parse_urls) ? row.parse_urls : [];
-      for (const u of urls) {
-        const url = u.url || "";
-        if (!url) continue;
-        const hdr = {};
-        if (row.ua) hdr["User-Agent"] = row.ua;
-        if (row.referer) hdr["Referer"] = row.referer;
-        for (const p of parses) {
-          if (!/^http/.test(p)) continue;
-          try {
-            const r = await net.req(p + url, {headers: HOT_HEADERS, timeout: 10000});
-            const j = JSON.parse((r && r.content) || "");
-            if (j && j.url && /^https?:/.test(j.url)) return {parse: 0, url: j.url, header: hdr};
-          } catch (e) {}
-        }
-        if (/^https?:/.test(url) && /\.(m3u8|mp4|flv)(\?|$)/i.test(url)) return {parse: 0, url, header: hdr};
-      }
+    // 同名/标题相近优先，最多尝试前 3 条结果
+    const nt = normTitle(title);
+    const score = (it) => {
+      const n = normTitle(it.vod_name);
+      if (n === nt) return 0;
+      if (nt && n && (n.indexOf(nt) >= 0 || nt.indexOf(n) >= 0)) return 1;
+      return 2;
+    };
+    const ordered = list.slice().sort((a, b) => score(a) - score(b)).slice(0, 3);
+    for (const item of ordered) {
+      try {
+        const r = await resolveHotItem(item);
+        if (r) return r;
+      } catch (e) {}
     }
   } catch (e) {}
   return null;
@@ -1052,14 +1147,16 @@ async function resolveHotPlay(id) {
   const header = {};
   if (o.a) header["User-Agent"] = o.a;
   if (o.r) header["Referer"] = o.r;
-  for (const p of (Array.isArray(o.p) ? o.p : []).slice(0, 2)) {
+  const parses = (Array.isArray(o.p) ? o.p : []).filter((p) => /^http/.test(p || ""));
+  // 该线路所有解析接口都可尝试
+  for (const p of parses) {
     try {
       const r = await net.req(p + o.u, {headers: HOT_HEADERS, timeout: 10000});
       const j = parseJson((r && r.content) || "");
-      if (j && j.url && /^https?:/.test(j.url)) return {parse: 0, url: String(j.url), header: header};
+      if (j && j.url && isPlayableUrl(j.url)) return {parse: 0, url: String(j.url), header: header};
     } catch (e) {}
   }
-  if (/^https?:/.test(o.u)) return {parse: 0, url: o.u, header: header};
+  if (isPlayableUrl(o.u)) return {parse: 0, url: o.u, header: header};
   return null;
 }
 
