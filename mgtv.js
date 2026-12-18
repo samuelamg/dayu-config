@@ -1,5 +1,61 @@
 import {Spider, net, joinUrl, local} from "catvod";
+import "./lib/js/crypto-js.js";
 import {pdfh, pd} from "./lib/js/hipy.js";
+
+function uuid4() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.random() * 16 | 0;
+    const v = c === "x" ? r : (r & 0x3 | 0x8);
+    return v.toString(16);
+  });
+}
+
+function makeTk2() {
+  const raw = "did=" + uuid4() + "|pno=1030|ver=0.3.0301|clit=" + Math.floor(Date.now() / 1000);
+  const b = CryptoJS.enc.Utf8.parse(raw).toString(CryptoJS.enc.Base64).replace(/\+/g, "-").replace(/\//g, "_");
+  return b.split("").reverse().join("");
+}
+
+function pickStream(streams) {
+  const pref = ["蓝光", "超清", "高清", "标清"];
+  for (const name of pref) {
+    for (let i = streams.length - 1; i >= 0; i--) {
+      const s = streams[i];
+      if (s && ((s.name || s.standardName || s.barName || "").includes(name))) return s;
+    }
+  }
+  return streams[streams.length - 1] || streams[0];
+}
+
+async function resolveMgtv(pageUrl) {
+  const m = /(\\d+)\\.html/.exec(pageUrl);
+  if (!m) return null;
+  const vid = m[1];
+  const headers = {"User-Agent": PC_UA, "Referer": "https://www.mgtv.com/"};
+  try {
+    const tk2 = makeTk2();
+    const a = parseJson(await getText("https://pcweb.api.mgtv.com/player/video?tk2=" + encodeURIComponent(tk2) + "&video_id=" + vid + "&type=pch5", headers));
+    const pm2 = a && a.data && a.data.atc && a.data.atc.pm2;
+    if (!pm2) return null;
+    const u = "https://tinker.glb.mgtv.com/player/getSource?_support=10000000&tk2=" + encodeURIComponent(tk2) + "&pm2=" + encodeURIComponent(pm2) + "&video_id=" + vid + "&type=pch5&auth_mode=1&cxid=&supportMse=1&src=intelmgtv&abroad=10&allowedRC=1";
+    const b = parseJson(await getText(u, headers));
+    const d = b && b.data;
+    if (!d || !Array.isArray(d.stream) || !d.stream.length) return null;
+    const stream = pickStream(d.stream);
+    if (!stream || !stream.url) return null;
+    let dom = d.stream_domain;
+    if (Array.isArray(dom)) dom = dom.find((x) => typeof x === "string" && /^http/.test(x));
+    if (!dom) dom = "https://pcweb.api.mgtv.com";
+    const streamUrl = joinUrl(dom, stream.url);
+    const c = parseJson(await getText(streamUrl, headers));
+    const finalUrl = c && (c.info || (c.data && c.data.info)) || "";
+    if (finalUrl && /^https?:/.test(finalUrl)) {
+      return {parse: 0, url: finalUrl, header: {"User-Agent": PC_UA, "Referer": pageUrl}};
+    }
+  } catch (e) {}
+  return null;
+}
+
 
 const PC_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/95.0.4638.54 Safari/537.36";
 const MOBILE_UA = "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36";
@@ -1058,14 +1114,9 @@ export default class MgtvSpider extends Spider {
   }
 
   async playerContent(flag, id, vipFlags) {
-    const api = String(id || "").split("?")[0];
-    try {
-      const html = await getText(api, {"User-Agent": "okhttp/3.14.9", "Content-Type": "application/x-www-form-urlencoded"});
-      const bata = JSON.parse(html);
-      if (bata && typeof bata.url === "string" && bata.url.includes("http")) {
-        return {parse: 0, url: bata.url, header: {}};
-      }
-    } catch (e) {}
-    return {parse: 0, url: api, header: {}};
+    const pageUrl = String(id || "").split("?")[0];
+    const resolved = await resolveMgtv(pageUrl);
+    if (resolved) return resolved;
+    return {parse: 0, url: pageUrl, header: {}};
   }
 }
