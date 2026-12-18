@@ -1,3 +1,3 @@
-# yulu-config
+# dayu-config
 
-FongMi TV 点播配置（Cloudflare Pages 源）。
+静态资源配置。
