@@ -19,14 +19,11 @@
       "filterable": 1
     },
     {
-      "name": "瓜子",
-      "key": "Guazi",
+      "key": "热播影视大全",
+      "name": "热门┃APP",
       "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/guazi.js",
-      "searchable": 0,
-      "quickSearch": 0,
-      "ext": "",
-      "filterable": 0
+      "api": "https://samuelamg.github.io/dayu-config/site5.js",
+      "ext": "http://v.rbotv.cn"
     },
     {
       "key": "天堂",
@@ -50,11 +47,14 @@
       }
     },
     {
-      "key": "热播影视大全",
-      "name": "热门┃APP",
+      "name": "瓜子",
+      "key": "Guazi",
       "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/site5.js",
-      "ext": "http://v.rbotv.cn"
+      "api": "https://samuelamg.github.io/dayu-config/guazi.js",
+      "searchable": 0,
+      "quickSearch": 0,
+      "ext": "",
+      "filterable": 0
     },
     {
       "key": "金牌影视",
