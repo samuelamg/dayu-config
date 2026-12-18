@@ -68,6 +68,12 @@ function cacheSet(key, d) {
   } catch (e) {}
 }
 
+function strHash(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
 function vod(it) {
   return {
     vod_id: String(it.vod_id),
@@ -77,6 +83,21 @@ function vod(it) {
     type_name: (it.tags || []).slice(0, 2).join(" "),
   };
 }
+
+// /H5/Search/GetConditionList 返回字段名与分类接口不同，单独映射
+function searchVod(it) {
+  const remarks = it.new_continue || it.vod_title ||
+    (Number(it.vod_continu) > 0 ? it.vod_continu + "集" : "");
+  return {
+    vod_id: String(it.vod_id),
+    vod_name: it.vod_name || "",
+    vod_pic: it.vod_pic || "",
+    vod_remarks: remarks || "",
+    type_name: (it.tags || []).slice(0, 2).join(" "),
+  };
+}
+
+const SEARCH_PAGE_SIZE = 24;
 
 export function __jsEvalReturn() {
   return {
@@ -107,7 +128,28 @@ export function __jsEvalReturn() {
       return out;
     },
     async search(wd, quick, pg) {
-      return JSON.stringify({list: []});
+      const key = String(wd || "").trim();
+      const page = parseInt(pg || "1", 10) || 1;
+      if (!key) return JSON.stringify({list: [], page});
+      const ck = "g_search_" + strHash(key) + "_" + page;
+      const cached = cacheGet(ck);
+      if (cached) return cached;
+      // gz360.tv Nuxt 移动端搜索页实际调用；/H5/Search/GetList 已废弃（不存在的路由）
+      const r = await post("/H5/Search/GetConditionList", {
+        tid: 0, area: 0, year: 0, sort: "d_id",
+        keywords: key, page, pageSize: SEARCH_PAGE_SIZE,
+      });
+      const list = (r && Array.isArray(r.list) ? r.list : []).map(searchVod);
+      const total = r && r.total ? Number(r.total) : list.length;
+      const out = JSON.stringify({
+        page,
+        pagecount: Math.max(1, Math.ceil(total / SEARCH_PAGE_SIZE)),
+        limit: SEARCH_PAGE_SIZE,
+        total,
+        list,
+      });
+      if (list.length) cacheSet(ck, out);
+      return out;
     },
     async detail(id) {
       const ck = "g_detail_" + id;

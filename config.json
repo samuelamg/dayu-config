@@ -51,8 +51,8 @@
       "key": "Guazi",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/guazi.js",
-      "searchable": 0,
-      "quickSearch": 0,
+      "searchable": 1,
+      "quickSearch": 1,
       "ext": "",
       "filterable": 0
     },
