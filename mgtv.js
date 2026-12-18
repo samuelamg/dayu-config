@@ -1,4 +1,4 @@
-import {Spider, net, joinUrl, local} from "catvod";
+import {Spider, net, joinUrl, local, md5X} from "catvod";
 import "./lib/js/crypto-js.js";
 import {pdfh, pd} from "./lib/js/hipy.js";
 
@@ -972,6 +972,55 @@ function parseJson(s) {
   try { return JSON.parse(s); } catch (e) { return null; }
 }
 
+
+const HOT = "http://v.rbotv.cn";
+const HOT_HEADERS = {"User-Agent": "okhttp-okgo/jeasonlzy", "Connection": "Keep-Alive", "Accept-Language": "zh-CN,zh;q=0.8"};
+
+async function hotPost(path, data) {
+  try {
+    const ts = Math.floor(Date.now() / 1000).toString();
+    const body = Object.assign({}, data, {sign: md5X("7gp0bnd2sr85ydii2j32pcypscoc4w6c7g5spl" + ts), timestamp: ts});
+    const r = await net.req(HOT + path, {method: "post", data: body, postType: "form", headers: HOT_HEADERS, timeout: 10000});
+    if (!r || r.error || r.code < 200 || r.code >= 300) return null;
+    return JSON.parse(r.content || "");
+  } catch (e) {
+    return null;
+  }
+}
+
+async function resolveHot(title) {
+  if (!title) return null;
+  try {
+    const s = await hotPost("/v3/home/search", {keyword: title});
+    const list = (s && s.data && s.data.list) || [];
+    if (!list.length) return null;
+    const item = list.find((x) => x.vod_name === title) || list[0];
+    const d = await hotPost("/v3/home/vod_details", {vod_id: String(item.vod_id)});
+    const pl = (d && d.data && d.data.vod_play_list) || [];
+    for (const row of pl) {
+      const urls = row.urls || [];
+      const parses = Array.isArray(row.parse_urls) ? row.parse_urls : [];
+      for (const u of urls) {
+        const url = u.url || "";
+        if (!url) continue;
+        const hdr = {};
+        if (row.ua) hdr["User-Agent"] = row.ua;
+        if (row.referer) hdr["Referer"] = row.referer;
+        for (const p of parses) {
+          if (!/^http/.test(p)) continue;
+          try {
+            const r = await net.req(p + url, {headers: HOT_HEADERS, timeout: 10000});
+            const j = JSON.parse((r && r.content) || "");
+            if (j && j.url && /^https?:/.test(j.url)) return {parse: 0, url: j.url, header: hdr};
+          } catch (e) {}
+        }
+        if (/^https?:/.test(url) && /\.(m3u8|mp4|flv)(\?|$)/i.test(url)) return {parse: 0, url, header: hdr};
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
 export default class MgtvSpider extends Spider {
   homeContent(filter) {
     return {class: CLASSES, filters: FILTERS};
@@ -1085,6 +1134,17 @@ export default class MgtvSpider extends Spider {
       if (pj && pj.data) addPage(pj.data);
     }
     vod.vod_play_url = eps.join("#");
+    try {
+      const map = local.get("mgtv_titles") || {};
+      eps.forEach((line) => {
+        const i = line.indexOf("$");
+        if (i > 0) {
+          const u = line.slice(i + 1).split("?")[0];
+          map[u] = vod.vod_name || "";
+        }
+      });
+      local.set("mgtv_titles", map);
+    } catch (e) {}
     return {list: [vod]};
   }
 
@@ -1117,7 +1177,15 @@ export default class MgtvSpider extends Spider {
 
   async playerContent(flag, id, vipFlags) {
     const pageUrl = String(id || "").split("?")[0];
-    const resolved = await resolveMgtv(pageUrl);
+    let resolved = await resolveMgtv(pageUrl);
+    if (!resolved) {
+      let title = "";
+      try {
+        const map = local.get("mgtv_titles") || {};
+        title = map[pageUrl] || "";
+      } catch (e) {}
+      if (title) resolved = await resolveHot(title);
+    }
     if (resolved) return resolved;
     return {parse: 0, url: pageUrl, header: {}};
   }
