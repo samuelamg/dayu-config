@@ -1,0 +1,101 @@
+{
+  "spider": "https://cfg.pyraix.uno/cza.jar",
+  "sites": [
+    {
+      "key": "极米4k",
+      "name": "🇳4K藤🇳",
+      "type": 3,
+      "api": "http://103.236.55.204:5466/JS/drpy2.min.js",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": "http://192.140.166.17:8864/tx.js"
+    },
+    {
+      "key": "芒果自家4k1",
+      "name": "🇳4K茫🇳",
+      "type": 3,
+      "api": "http://103.236.55.204:5466/drpy_libs/1drpy2.min.js",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": "http://103.236.55.204:5466/mgtv.js"
+    },
+    {
+      "key": "lvdouyy2",
+      "name": "综合资源",
+      "type": 3,
+      "api": "csp_AppYsV2",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": "http://123.99.197.41:4242/api.php/app/"
+    },
+    {
+      "name": "瓜子",
+      "key": "Guazi",
+      "type": 3,
+      "api": "https://cfg.pyraix.uno/guazi.js",
+      "searchable": 0,
+      "quickSearch": 0,
+      "ext": "",
+      "filterable": 0
+    },
+    {
+      "key": "天堂",
+      "name": "天堂｜APP",
+      "type": 3,
+      "api": "csp_AppDrama",
+      "searchable": 1,
+      "quickSearch": 1,
+      "jar": "https://cfg.pyraix.uno/tt.jar",
+      "filterable": 1,
+      "ext": {
+        "appName": "电影天堂",
+        "publicKey": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCduNEnfxGaLuQRk5ABzXHhPV43zi00sCHjLo8BYc+Wi6xXm2b4v0i28Sq4WlNCKhseft9fz8kO/qLr6/022o1RcuOU7e4GFL3U9WnNODwRBYSYWd+K8nqpI/tAUDmZEBGRWqjrc7x6aMl3A+xpnWkLbPCLsuhbuuUE3tv09oeOpwIDAQAB",
+        "dataKey": "D2KREWRIBVNAUJJYEDL4VFHOY2Q0PQ==",
+        "dataIv": "OC1A06E197EF10CF3F6058CA7A803B5E",
+        "pkg": "com.dytiantang.one",
+        "host": "",
+        "site": "https://dyttandroid04-1372779881.cos.ap-shanghai.myqcloud.com/app_dyttandroid.txt",
+        "version": "3.0.0.7",
+        "decrypt": "0"
+      }
+    },
+    {
+      "key": "热播影视大全",
+      "name": "热门┃APP",
+      "type": 3,
+      "api": "https://cfg.pyraix.uno/site5.js",
+      "ext": "http://v.rbotv.cn"
+    },
+    {
+      "key": "lvdoyttta",
+      "name": "🐲4K合集🐲",
+      "type": 3,
+      "api": "csp_AppYsV2",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": "http://114.66.55.28:4816/api.php/app/"
+    },
+    {
+      "key": "金牌影视",
+      "name": "💡金牌｜影视",
+      "type": 3,
+      "jar": "https://gitee.com/qingliu4k/cangku/raw/master/lr.jar",
+      "api": "csp_Jpys",
+      "ext": "https://y2s52n7.com,https://m.hkybqufgh.com,https://m.sizhengxt.com,https://m.9zhoukj.com,https://m.sizhengxt.com,https://m.jiabaide.cn"
+    },
+    {
+      "key": "Czsapp",
+      "name": "厂长影视",
+      "type": 3,
+      "api": "csp_Czsapp",
+      "ext": "https://www.czzy66.com/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    }
+  ]
+}
