@@ -30,6 +30,11 @@ function pickStream(streams) {
 }
 
 const MGTV_OK_CODES = {"0": 1, "200": 1};
+// 播放解析请求超时/总预算与成功结果短时缓存（TTL 3 分钟，m3u8 可能过期故保守）
+const PARSE_TIMEOUT = 6500;
+const PARSE_TOTAL_BUDGET = 8000;
+const PARSE_CACHE_TTL = 180000;
+const PLAY_CACHE_PREFIX = "mgtv_play_";
 
 // 明确业务错误（如 40005 地区限制）：返回 true，调用方不重试直接回退热门源
 function hasBizError(j) {
@@ -39,10 +44,10 @@ function hasBizError(j) {
 }
 
 // 返回 {ok, retryable, data}：网络异常/空响应/非2xx/解析失败可重试，业务错误不可重试
-async function getJsonResp(url, headers) {
+async function getJsonResp(url, headers, timeout = 10000) {
   let r = null;
   try {
-    r = await net.req(url, {headers, timeout: 10000});
+    r = await net.req(url, {headers, timeout});
   } catch (e) {
     return {ok: false, retryable: true, data: null};
   }
@@ -73,14 +78,45 @@ function isPlayableUrl(u) {
   return true;
 }
 
-async function resolveMgtvAttempt(vid, pageUrl, headers) {
+// 缓存 key 用 pageUrl；只缓存成功且校验通过的直链，TTL 3 分钟
+function playCacheKey(pageUrl) {
+  return PLAY_CACHE_PREFIX + pageUrl;
+}
+
+function readPlayCache(pageUrl) {
+  try {
+    const raw = local.get(playCacheKey(pageUrl));
+    if (!raw) return null;
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o.u !== "string" || !isPlayableUrl(o.u)) return null;
+    const age = Date.now() - Number(o.t || 0);
+    if (!(age >= 0 && age <= PARSE_CACHE_TTL)) return null;
+    return {parse: 0, url: o.u, header: (o.h && typeof o.h === "object") ? o.h : {}};
+  } catch (e) {
+    return null;
+  }
+}
+
+function writePlayCache(pageUrl, r) {
+  try {
+    if (!r || r.parse !== 0 || typeof r.url !== "string" || !isPlayableUrl(r.url)) return;
+    local.set(playCacheKey(pageUrl), JSON.stringify({u: r.url, h: r.header || {}, t: Date.now()}));
+  } catch (e) {}
+}
+
+async function resolveMgtvAttempt(vid, pageUrl, headers, deadline) {
+  const reqJson = (url) => {
+    const left = deadline - Date.now();
+    if (left < 300) return Promise.resolve({ok: false, retryable: false, data: null});
+    return getJsonResp(url, headers, Math.max(300, Math.min(PARSE_TIMEOUT, left)));
+  };
   const tk2 = makeTk2();
-  const a = await getJsonResp("https://pcweb.api.mgtv.com/player/video?tk2=" + encodeURIComponent(tk2) + "&video_id=" + vid + "&type=pch5", headers);
+  const a = await reqJson("https://pcweb.api.mgtv.com/player/video?tk2=" + encodeURIComponent(tk2) + "&video_id=" + vid + "&type=pch5");
   if (!a.ok) return {result: null, retryable: a.retryable};
   const pm2 = a.data.data && a.data.data.atc && a.data.data.atc.pm2;
   if (!pm2) return {result: null, retryable: true};
   const u = "https://tinker.glb.mgtv.com/player/getSource?_support=10000000&tk2=" + encodeURIComponent(tk2) + "&pm2=" + encodeURIComponent(pm2) + "&video_id=" + vid + "&type=pch5&auth_mode=1&cxid=&supportMse=1&src=intelmgtv&abroad=10&allowedRC=1";
-  const b = await getJsonResp(u, headers);
+  const b = await reqJson(u);
   if (!b.ok) return {result: null, retryable: b.retryable};
   const d = b.data.data;
   if (!d || !Array.isArray(d.stream) || !d.stream.length) return {result: null, retryable: false};
@@ -90,7 +126,7 @@ async function resolveMgtvAttempt(vid, pageUrl, headers) {
   if (Array.isArray(dom)) dom = dom.find((x) => typeof x === "string" && /^http/.test(x));
   if (!dom) dom = "https://pcweb.api.mgtv.com";
   const streamUrl = joinUrl(dom, stream.url);
-  const c = await getJsonResp(streamUrl, headers);
+  const c = await reqJson(streamUrl);
   if (!c.ok) return {result: null, retryable: c.retryable};
   const finalUrl = (c.data && (c.data.info || (c.data.data && c.data.data.info))) || "";
   if (finalUrl && /^https?:/i.test(finalUrl)) {
@@ -104,10 +140,12 @@ async function resolveMgtv(pageUrl) {
   if (!m) return null;
   const vid = m[1];
   const headers = {"User-Agent": PC_UA, "Referer": "https://www.mgtv.com/"};
-  // 网络异常/空响应/非2xx 重试一次（重新生成 tk2）；40005 等业务错误不重试，直接走热门回退
+  const deadline = Date.now() + PARSE_TOTAL_BUDGET;
+  // 网络异常/空响应/非2xx 重试一次（重新生成 tk2），总等待不超过 8s；40005 等业务错误不重试，直接走热门回退
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (deadline - Date.now() < 300) break;
     try {
-      const r = await resolveMgtvAttempt(vid, pageUrl, headers);
+      const r = await resolveMgtvAttempt(vid, pageUrl, headers, deadline);
       if (r.result) return r.result;
       if (!r.retryable) return null;
     } catch (e) {}
@@ -1088,7 +1126,7 @@ async function resolveHotRow(row) {
     if (!url) continue;
     for (const p of parses) {
       try {
-        const r = await net.req(p + url, {headers: HOT_HEADERS, timeout: 10000});
+        const r = await net.req(p + url, {headers: HOT_HEADERS, timeout: PARSE_TIMEOUT});
         const j = parseJson((r && r.content) || "");
         if (j && j.url && isPlayableUrl(j.url)) return {parse: 0, url: String(j.url), header: hdr};
       } catch (e) {}
@@ -1151,7 +1189,7 @@ async function resolveHotPlay(id) {
   // 该线路所有解析接口都可尝试
   for (const p of parses) {
     try {
-      const r = await net.req(p + o.u, {headers: HOT_HEADERS, timeout: 10000});
+      const r = await net.req(p + o.u, {headers: HOT_HEADERS, timeout: PARSE_TIMEOUT});
       const j = parseJson((r && r.content) || "");
       if (j && j.url && isPlayableUrl(j.url)) return {parse: 0, url: String(j.url), header: header};
     } catch (e) {}
@@ -1420,6 +1458,8 @@ export default class MgtvSpider extends Spider {
       return {parse: 1, url: fbUrl, header: fbHeader};
     }
     const pageUrl = raw.split("?")[0];
+    const cached = readPlayCache(pageUrl);
+    if (cached) return cached;
     let resolved = await resolveMgtv(pageUrl);
     if (!resolved) {
       let title = "";
@@ -1429,7 +1469,10 @@ export default class MgtvSpider extends Spider {
       } catch (e) {}
       if (title) resolved = await resolveHot(title);
     }
-    if (resolved) return resolved;
+    if (resolved) {
+      writePlayCache(pageUrl, resolved);
+      return resolved;
+    }
     // resolveMgtv 与热门源兜底均失败：pageUrl 为有效网页地址时交给 FongMi WebView/解析器嗅探（parse:1），
     // 不能把 HTML 网页当 parse:0 直链
     if (/^https?:\/\//i.test(pageUrl)) return {parse: 1, url: pageUrl, header: {}};

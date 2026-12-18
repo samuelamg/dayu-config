@@ -906,9 +906,9 @@ const FILTERS = {
   ]
 };
 
-async function getText(url, headers = {"User-Agent": UA}) {
+async function getText(url, headers = {"User-Agent": UA}, timeout = 10000) {
   try {
-    const r = await net.req(url, {headers, timeout: 10000});
+    const r = await net.req(url, {headers, timeout});
     if (!r || r.error || r.code < 200 || r.code >= 300) return "";
     return r.content || "";
   } catch (e) {
@@ -1052,26 +1052,73 @@ function decodeParseUrl(raw, pageUrl) {
   return isPlayableUrl(u, pageUrl) ? u : "";
 }
 
+// 解析结果短时缓存：只缓存解析成功且校验通过的直链，TTL 3 分钟（m3u8 链接可能过期，保守取值）
+const PARSE_CACHE_TTL = 180000;
+const PARSE_CACHE_PREFIX = "tx_parse_";
+const PARSE_TIMEOUT = 6500;
+const PARSE_TOTAL_BUDGET = 8000;
+const PARSE_ATTEMPTS = 2;
+
+function readParseCache(pageUrl) {
+  try {
+    const raw = local.get(PARSE_CACHE_PREFIX + pageUrl);
+    if (!raw) return null;
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o.u !== "string" || !isPlayableUrl(o.u, pageUrl)) return null;
+    const age = Date.now() - Number(o.t || 0);
+    if (!(age >= 0 && age <= PARSE_CACHE_TTL)) return null;
+    return {url: o.u, header: (o.h && typeof o.h === "object") ? o.h : {}};
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeParseCache(pageUrl, r) {
+  try {
+    if (!r || typeof r.url !== "string" || !isPlayableUrl(r.url, pageUrl)) return;
+    local.set(PARSE_CACHE_PREFIX + pageUrl, JSON.stringify({u: r.url, h: r.header || {}, t: Date.now()}));
+  } catch (e) {}
+}
+
+async function fetchParseOnce(base, pageUrl, timeout) {
+  let html = "";
+  try {
+    html = await getText(base + encodeURIComponent(pageUrl), {"User-Agent": UA}, timeout);
+  } catch (e) { html = ""; }
+  if (!html) return null;
+  let j = null;
+  try { j = JSON.parse(html); } catch (e) { return null; }
+  if (!j || String(j.code) !== "200" || !j.url) return null;
+  const u = decodeParseUrl(j.url, pageUrl);
+  if (!u) return null;
+  return {url: u, header: j.UA ? {"User-Agent": String(j.UA)} : {}};
+}
+
 async function resolveParse(pageUrl) {
+  const cached = readParseCache(pageUrl);
+  if (cached) return cached;
+  // 实测仅 parsesId=4 对腾讯页可用（5/5，约 0.6s）；parsesId=3 为配置内备用（当前实测快速返回解析失败）
+  // 顺序快速失败并共享 8s 总预算，避免单个接口超时拖到 4×10s
   const apis = [
     "http://103.236.55.163:6565/api/index?parsesId=4&appid=10000&videoUrl=",
     "http://103.236.55.163:6565/api/index?parsesId=3&appid=10000&videoUrl=",
   ];
+  const deadline = Date.now() + PARSE_TOTAL_BUDGET;
   for (const base of apis) {
-    // 每个解析接口失败（网络异常/空响应/JSON 失败/code 非 200/解密失败/非播放地址）重试一次
-    for (let attempt = 0; attempt < 2; attempt++) {
-      let html = "";
-      try {
-        html = await getText(base + encodeURIComponent(pageUrl), {"User-Agent": UA});
-      } catch (e) { html = ""; }
-      if (!html) continue;
-      let j = null;
-      try { j = JSON.parse(html); } catch (e) { continue; }
-      if (!j || String(j.code) !== "200" || !j.url) continue;
-      const u = decodeParseUrl(j.url, pageUrl);
-      if (!u) continue;
-      return {url: u, header: j.UA ? {"User-Agent": String(j.UA)} : {}};
+    for (let attempt = 0; attempt < PARSE_ATTEMPTS; attempt++) {
+      const remain = deadline - Date.now();
+      if (remain < 300) break;
+      const started = Date.now();
+      const timeout = Math.max(300, Math.min(PARSE_TIMEOUT, remain));
+      const r = await fetchParseOnce(base, pageUrl, timeout);
+      if (r) {
+        writeParseCache(pageUrl, r);
+        return r;
+      }
+      // 本次已耗时较长（接近超时）：不再重试同一接口，留时间给备用接口
+      if (Date.now() - started > 3000) break;
     }
+    if (deadline - Date.now() < 300) break;
   }
   return null;
 }
