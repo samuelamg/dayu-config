@@ -1,0 +1,1127 @@
+import {Spider, net, joinUrl, local} from "catvod";
+
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+const UA_SEARCH = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.139 Safari/537.36";
+const PAGE_API = "https://pbaccess.video.qq.com/trpc.universal_backend_service.page_server_rpc.PageServer/GetPageData?video_appid=1000005&vplatform=2&vversion_name=8.9.10&new_mark_label_enabled=1";
+const SEARCH_API = "https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2";
+const CLASSES = [
+  {
+    "type_id": "100113",
+    "type_name": "4K电视剧"
+  },
+  {
+    "type_id": "100173",
+    "type_name": "4K电影"
+  },
+  {
+    "type_id": "100109",
+    "type_name": "4K综艺"
+  },
+  {
+    "type_id": "100105",
+    "type_name": "4K纪录片"
+  },
+  {
+    "type_id": "100119",
+    "type_name": "4K动漫"
+  },
+  {
+    "type_id": "100150",
+    "type_name": "4K少儿"
+  },
+  {
+    "type_id": "110755",
+    "type_name": "4K短剧"
+  }
+];
+const FILTERS = {
+  "100113": [
+    {
+      "key": "sort",
+      "name": "排序",
+      "value": [
+        {
+          "n": "最热",
+          "v": "75"
+        },
+        {
+          "n": "最新",
+          "v": "79"
+        },
+        {
+          "n": "好评",
+          "v": "16"
+        }
+      ]
+    },
+    {
+      "key": "feature",
+      "name": "类型",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "爱情",
+          "v": "1"
+        },
+        {
+          "n": "古装",
+          "v": "2"
+        },
+        {
+          "n": "悬疑",
+          "v": "3"
+        },
+        {
+          "n": "都市",
+          "v": "4"
+        },
+        {
+          "n": "家庭",
+          "v": "5"
+        },
+        {
+          "n": "喜剧",
+          "v": "6"
+        },
+        {
+          "n": "传奇",
+          "v": "7"
+        },
+        {
+          "n": "武侠",
+          "v": "8"
+        },
+        {
+          "n": "军旅",
+          "v": "9"
+        },
+        {
+          "n": "权谋",
+          "v": "10"
+        },
+        {
+          "n": "革命",
+          "v": "11"
+        },
+        {
+          "n": "现实",
+          "v": "13"
+        },
+        {
+          "n": "青春",
+          "v": "14"
+        },
+        {
+          "n": "猎奇",
+          "v": "15"
+        },
+        {
+          "n": "科幻",
+          "v": "16"
+        },
+        {
+          "n": "竞技",
+          "v": "17"
+        },
+        {
+          "n": "玄幻",
+          "v": "18"
+        }
+      ]
+    },
+    {
+      "key": "iyear",
+      "name": "年代",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "2026",
+          "v": "2026"
+        },
+        {
+          "n": "2025",
+          "v": "2025"
+        },
+        {
+          "n": "2024",
+          "v": "2024"
+        },
+        {
+          "n": "2023",
+          "v": "2023"
+        },
+        {
+          "n": "2022",
+          "v": "2022"
+        },
+        {
+          "n": "2021",
+          "v": "2021"
+        },
+        {
+          "n": "2020",
+          "v": "2020"
+        },
+        {
+          "n": "2019",
+          "v": "2019"
+        },
+        {
+          "n": "2018",
+          "v": "2018"
+        },
+        {
+          "n": "2017",
+          "v": "2017"
+        },
+        {
+          "n": "2016",
+          "v": "2016"
+        },
+        {
+          "n": "2015",
+          "v": "2015"
+        }
+      ]
+    }
+  ],
+  "100173": [
+    {
+      "key": "sort",
+      "name": "排序",
+      "value": [
+        {
+          "n": "最热",
+          "v": "75"
+        },
+        {
+          "n": "最新",
+          "v": "83"
+        },
+        {
+          "n": "好评",
+          "v": "81"
+        }
+      ]
+    },
+    {
+      "key": "type",
+      "name": "类型",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "犯罪",
+          "v": "4"
+        },
+        {
+          "n": "励志",
+          "v": "2"
+        },
+        {
+          "n": "喜剧",
+          "v": "100004"
+        },
+        {
+          "n": "热血",
+          "v": "100061"
+        },
+        {
+          "n": "悬疑",
+          "v": "100009"
+        },
+        {
+          "n": "爱情",
+          "v": "100005"
+        },
+        {
+          "n": "科幻",
+          "v": "100012"
+        },
+        {
+          "n": "恐怖",
+          "v": "100010"
+        },
+        {
+          "n": "动画",
+          "v": "100015"
+        },
+        {
+          "n": "战争",
+          "v": "100006"
+        },
+        {
+          "n": "家庭",
+          "v": "100017"
+        },
+        {
+          "n": "剧情",
+          "v": "100022"
+        },
+        {
+          "n": "奇幻",
+          "v": "100016"
+        },
+        {
+          "n": "武侠",
+          "v": "100011"
+        },
+        {
+          "n": "历史",
+          "v": "100021"
+        },
+        {
+          "n": "老片",
+          "v": "100013"
+        },
+        {
+          "n": "西部",
+          "v": "3"
+        },
+        {
+          "n": "记录片",
+          "v": "100020"
+        }
+      ]
+    },
+    {
+      "key": "year",
+      "name": "年代",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "2026",
+          "v": "2026"
+        },
+        {
+          "n": "2025",
+          "v": "2025"
+        },
+        {
+          "n": "2024",
+          "v": "2024"
+        },
+        {
+          "n": "2023",
+          "v": "2023"
+        },
+        {
+          "n": "2022",
+          "v": "2022"
+        },
+        {
+          "n": "2021",
+          "v": "2021"
+        },
+        {
+          "n": "2020",
+          "v": "2020"
+        },
+        {
+          "n": "2019",
+          "v": "2019"
+        },
+        {
+          "n": "2018",
+          "v": "2018"
+        },
+        {
+          "n": "2017",
+          "v": "2017"
+        },
+        {
+          "n": "2016",
+          "v": "2016"
+        },
+        {
+          "n": "2015",
+          "v": "2015"
+        }
+      ]
+    }
+  ],
+  "100109": [
+    {
+      "key": "sort",
+      "name": "排序",
+      "value": [
+        {
+          "n": "最热",
+          "v": "75"
+        },
+        {
+          "n": "最新",
+          "v": "23"
+        }
+      ]
+    },
+    {
+      "key": "iyear",
+      "name": "年代",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "2026",
+          "v": "2026"
+        },
+        {
+          "n": "2025",
+          "v": "2025"
+        },
+        {
+          "n": "2024",
+          "v": "2024"
+        },
+        {
+          "n": "2023",
+          "v": "2023"
+        },
+        {
+          "n": "2022",
+          "v": "2022"
+        },
+        {
+          "n": "2021",
+          "v": "2021"
+        },
+        {
+          "n": "2020",
+          "v": "2020"
+        },
+        {
+          "n": "2019",
+          "v": "2019"
+        },
+        {
+          "n": "2018",
+          "v": "2018"
+        },
+        {
+          "n": "2017",
+          "v": "2017"
+        },
+        {
+          "n": "2016",
+          "v": "2016"
+        },
+        {
+          "n": "2015",
+          "v": "2015"
+        }
+      ]
+    }
+  ],
+  "100105": [
+    {
+      "key": "sort",
+      "name": "排序",
+      "value": [
+        {
+          "n": "最热",
+          "v": "75"
+        },
+        {
+          "n": "最新",
+          "v": "74"
+        }
+      ]
+    },
+    {
+      "key": "itrailer",
+      "name": "出品方",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "BBC",
+          "v": "1"
+        },
+        {
+          "n": "国家地理",
+          "v": "4"
+        },
+        {
+          "n": "HBO",
+          "v": "3175"
+        },
+        {
+          "n": "NHK",
+          "v": "2"
+        },
+        {
+          "n": "历史频道",
+          "v": "7"
+        },
+        {
+          "n": "ITV",
+          "v": "3530"
+        },
+        {
+          "n": "探索频道",
+          "v": "3174"
+        },
+        {
+          "n": "ZDF",
+          "v": "3176"
+        },
+        {
+          "n": "腾讯自制",
+          "v": "15"
+        },
+        {
+          "n": "合作机构",
+          "v": "6"
+        },
+        {
+          "n": "其他",
+          "v": "5"
+        }
+      ]
+    },
+    {
+      "key": "type",
+      "name": "类型",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "自然",
+          "v": "4"
+        },
+        {
+          "n": "美食",
+          "v": "10"
+        },
+        {
+          "n": "社会",
+          "v": "3"
+        },
+        {
+          "n": "人文",
+          "v": "6"
+        },
+        {
+          "n": "历史",
+          "v": "1"
+        },
+        {
+          "n": "军事",
+          "v": "2"
+        },
+        {
+          "n": "科技",
+          "v": "8"
+        },
+        {
+          "n": "财经",
+          "v": "14"
+        },
+        {
+          "n": "探险",
+          "v": "15"
+        },
+        {
+          "n": "罪案",
+          "v": "7"
+        },
+        {
+          "n": "竞技",
+          "v": "12"
+        },
+        {
+          "n": "旅游",
+          "v": "11"
+        }
+      ]
+    }
+  ],
+  "100119": [
+    {
+      "key": "sort",
+      "name": "排序",
+      "value": [
+        {
+          "n": "最热",
+          "v": "75"
+        },
+        {
+          "n": "最新",
+          "v": "83"
+        },
+        {
+          "n": "好评",
+          "v": "81"
+        }
+      ]
+    },
+    {
+      "key": "area",
+      "name": "地区",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "内地",
+          "v": "1"
+        },
+        {
+          "n": "日本",
+          "v": "2"
+        },
+        {
+          "n": "欧美",
+          "v": "3"
+        },
+        {
+          "n": "其他",
+          "v": "4"
+        }
+      ]
+    },
+    {
+      "key": "type",
+      "name": "类型",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "玄幻",
+          "v": "9"
+        },
+        {
+          "n": "科幻",
+          "v": "4"
+        },
+        {
+          "n": "武侠",
+          "v": "13"
+        },
+        {
+          "n": "冒险",
+          "v": "3"
+        },
+        {
+          "n": "战斗",
+          "v": "5"
+        },
+        {
+          "n": "搞笑",
+          "v": "1"
+        },
+        {
+          "n": "恋爱",
+          "v": "7"
+        },
+        {
+          "n": "魔幻",
+          "v": "6"
+        },
+        {
+          "n": "竞技",
+          "v": "20"
+        },
+        {
+          "n": "悬疑",
+          "v": "17"
+        },
+        {
+          "n": "日常",
+          "v": "15"
+        },
+        {
+          "n": "校园",
+          "v": "16"
+        },
+        {
+          "n": "真人",
+          "v": "18"
+        },
+        {
+          "n": "推理",
+          "v": "14"
+        },
+        {
+          "n": "历史",
+          "v": "19"
+        },
+        {
+          "n": "经典",
+          "v": "3"
+        },
+        {
+          "n": "其他",
+          "v": "12"
+        }
+      ]
+    },
+    {
+      "key": "iyear",
+      "name": "年代",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "2026",
+          "v": "2026"
+        },
+        {
+          "n": "2025",
+          "v": "2025"
+        },
+        {
+          "n": "2024",
+          "v": "2024"
+        },
+        {
+          "n": "2023",
+          "v": "2023"
+        },
+        {
+          "n": "2022",
+          "v": "2022"
+        },
+        {
+          "n": "2021",
+          "v": "2021"
+        },
+        {
+          "n": "2020",
+          "v": "2020"
+        },
+        {
+          "n": "2019",
+          "v": "2019"
+        },
+        {
+          "n": "2018",
+          "v": "2018"
+        },
+        {
+          "n": "2017",
+          "v": "2017"
+        },
+        {
+          "n": "2016",
+          "v": "2016"
+        },
+        {
+          "n": "2015",
+          "v": "2015"
+        }
+      ]
+    }
+  ],
+  "100150": [
+    {
+      "key": "sort",
+      "name": "排序",
+      "value": [
+        {
+          "n": "最热",
+          "v": "75"
+        },
+        {
+          "n": "最新",
+          "v": "76"
+        },
+        {
+          "n": "好评",
+          "v": "20"
+        }
+      ]
+    },
+    {
+      "key": "sex",
+      "name": "性别",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "女孩",
+          "v": "1"
+        },
+        {
+          "n": "男孩",
+          "v": "2"
+        }
+      ]
+    },
+    {
+      "key": "area",
+      "name": "地区",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "内地",
+          "v": "3"
+        },
+        {
+          "n": "日本",
+          "v": "2"
+        },
+        {
+          "n": "其他",
+          "v": "1"
+        }
+      ]
+    },
+    {
+      "key": "iyear",
+      "name": "年龄段",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "0-3岁",
+          "v": "1"
+        },
+        {
+          "n": "4-6岁",
+          "v": "2"
+        },
+        {
+          "n": "7-9岁",
+          "v": "3"
+        },
+        {
+          "n": "10岁以上",
+          "v": "4"
+        },
+        {
+          "n": "全年龄段",
+          "v": "7"
+        }
+      ]
+    }
+  ],
+  "110755": [
+    {
+      "key": "sort",
+      "name": "排序",
+      "value": [
+        {
+          "n": "最热",
+          "v": "75"
+        },
+        {
+          "n": "最新",
+          "v": "83"
+        },
+        {
+          "n": "好评",
+          "v": "81"
+        }
+      ]
+    },
+    {
+      "key": "iyear",
+      "name": "年代",
+      "value": [
+        {
+          "n": "全部",
+          "v": "-1"
+        },
+        {
+          "n": "2026",
+          "v": "2026"
+        },
+        {
+          "n": "2025",
+          "v": "2025"
+        },
+        {
+          "n": "2024",
+          "v": "2024"
+        },
+        {
+          "n": "2023",
+          "v": "2023"
+        },
+        {
+          "n": "2022",
+          "v": "2022"
+        },
+        {
+          "n": "2021",
+          "v": "2021"
+        },
+        {
+          "n": "2020",
+          "v": "2020"
+        },
+        {
+          "n": "2019",
+          "v": "2019"
+        },
+        {
+          "n": "2018",
+          "v": "2018"
+        },
+        {
+          "n": "2017",
+          "v": "2017"
+        },
+        {
+          "n": "2016",
+          "v": "2016"
+        },
+        {
+          "n": "2015",
+          "v": "2015"
+        }
+      ]
+    }
+  ]
+};
+
+async function getText(url, headers = {"User-Agent": UA}) {
+  try {
+    const r = await net.req(url, {headers, timeout: 10000});
+    if (!r || r.error || r.code < 200 || r.code >= 300) return "";
+    return r.content || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+async function postJson(url, body, headers = {}) {
+  try {
+    const h = Object.assign({"User-Agent": UA, "Content-Type": "application/json", "Origin": "https://v.qq.com", "Referer": "https://v.qq.com/"}, headers);
+    const r = await net.req(url, {method: "post", body: JSON.stringify(body), headers: h, timeout: 10000});
+    if (!r || r.error || r.code < 200 || r.code >= 300) return null;
+    return JSON.parse(r.content || "");
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseQZ(text) {
+  if (!text) return null;
+  const i = text.indexOf("{");
+  if (i < 0) return null;
+  let s = text.slice(i).trim().replace(/;+$/, "");
+  try { return JSON.parse(s); } catch (e) { return null; }
+}
+
+function videoItems(j) {
+  const out = [];
+  const list = (j && j.data && j.data.module_list_datas) || [];
+  if (!list.length) return out;
+  const mods = list[list.length - 1].module_datas || [];
+  if (!mods.length) return out;
+  const items = mods[mods.length - 1].item_data_lists && mods[mods.length - 1].item_data_lists.item_datas;
+  if (!items) return out;
+  items.forEach((it) => {
+    const p = it && it.item_params;
+    if (p && p.cid) {
+      out.push({
+        vod_id: String(p.cid),
+        vod_name: p.title || p.series_name || "",
+        vod_pic: p.new_pic_vt || p.new_pic_hz || "",
+        vod_remarks: p.second_title || p.year || "",
+      });
+    }
+  });
+  return out;
+}
+
+function pageBody(tid, pg) {
+  const body = {
+    page_params: {
+      channel_id: String(tid),
+      filter_params: "sort=75",
+      page_type: "channel_operation",
+      page_id: "channel_list_second_page",
+    },
+  };
+  if (pg > 1) {
+    try {
+      const ctx = local.get("page_context_" + tid);
+      if (ctx) body.page_context = typeof ctx === "string" ? ctx : JSON.stringify(ctx);
+    } catch (e) {}
+  }
+  return body;
+}
+
+export default class TxSpider extends Spider {
+  homeContent(filter) {
+    return {class: CLASSES, filters: FILTERS};
+  }
+
+  async homeVideoContent() {
+    const all = [];
+    const cats = ["100173", "100113", "100119"];
+    for (const cid of cats) {
+      const j = await postJson(PAGE_API, pageBody(cid, 1));
+      videoItems(j).forEach((v) => all.push(v));
+    }
+    for (let i = all.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = all[i]; all[i] = all[j]; all[j] = t;
+    }
+    return {list: all.slice(0, 20)};
+  }
+
+  async categoryContent(tid, pg, filter, extend) {
+    const p = parseInt(pg || "1", 10) || 1;
+    let j = await postJson(PAGE_API, pageBody(tid, p));
+    if (!j || !j.data) {
+      // fallback: try first page context-less
+      j = await postJson(PAGE_API, {page_params: {channel_id: String(tid), filter_params: "sort=75", page_type: "channel_operation", page_id: "channel_list_second_page"}});
+    }
+    const list = videoItems(j);
+    if (j && j.data && j.data.has_next_page && j.data.next_page_context) {
+      try { local.set("page_context_" + tid, JSON.stringify(j.data.next_page_context)); } catch (e) {}
+    }
+    return {page: p, pagecount: list.length ? p + 1 : p, limit: 20, total: list.length, list};
+  }
+
+  async detailContent(ids) {
+    const cid = String(ids[0] || "");
+    const input = "https://node.video.qq.com/x/api/float_vinfo2?cid=" + encodeURIComponent(cid);
+    const html = await getText(input);
+    let json = null;
+    try { json = JSON.parse(html); } catch (e) {}
+    if (!json || !json.c) return {list: []};
+    const vod = {
+      vod_id: cid,
+      vod_name: json.c.title || "",
+      type_name: Array.isArray(json.typ) ? json.typ.join(",") : String(json.typ || ""),
+      vod_actor: Array.isArray(json.nam) ? json.nam.join(",") : String(json.nam || ""),
+      vod_year: json.c.year || "",
+      vod_content: json.c.description || "",
+      vod_remarks: json.rec || "",
+      vod_pic: joinUrl(input, json.c.pic || ""),
+    };
+    const vids = json.c.video_ids || [];
+    const items = [];
+    if (vids.length === 1) {
+      const vid = vids[0];
+      const o = parseQZ(await getText("https://union.video.qq.com/fcgi-bin/data?otype=json&tid=1804&appid=20001238&appkey=6c03bbe9658448a4&union_platform=1&idlist=" + encodeURIComponent(vid)));
+      const f = o && o.results && o.results[0] && o.results[0].fields;
+      items.push({
+        title: (f && f.title) || "正片播放",
+        url: "https://v.qq.com/x/cover/" + cid + "/" + vid + ".html",
+      });
+    } else if (vids.length > 1) {
+      for (let i = 0; i < vids.length; i += 30) {
+        const chunk = vids.slice(i, i + 30);
+        const o = parseQZ(await getText("https://union.video.qq.com/fcgi-bin/data?otype=json&tid=1804&appid=20001238&appkey=6c03bbe9658448a4&union_platform=1&idlist=" + encodeURIComponent(chunk.join(","))));
+        const results = (o && o.results) || [];
+        results.forEach((r) => {
+          const f = r.fields || {};
+          items.push({
+            title: f.title || "",
+            pic_url: (f.pic160x90 || "").replace("/160", ""),
+            desc: f.video_checkup_time || "",
+            url: "https://v.qq.com/x/cover/" + cid + "/" + f.vid + ".html",
+            type: f.category_map && f.category_map.length > 1 ? f.category_map[1] : "",
+          });
+        });
+      }
+    }
+    const playFrom = [];
+    const playUrl = [];
+    const ygKeywords = ["预告", "花絮", "片花", "特辑", "幕后", "采访", "制作", "MV", "主题曲"];
+    const isYg = (it) => it.type && ygKeywords.some((k) => it.type.includes(k));
+    const yg = items.filter(isYg);
+    const zp = items.filter((it) => !isYg(it));
+    if (zp.length > 0) {
+      playFrom.push("qq");
+      playUrl.push(zp.map((it) => it.title + "$" + it.url).join("#"));
+    }
+    if (yg.length > 0) {
+      const yg1 = yg.filter((it) => it.type && it.type.includes("预告"));
+      const yg2 = yg.filter((it) => it.type && (it.type.includes("花絮") || it.type.includes("片花")));
+      const yg3 = yg.filter((it) => it.type && (it.type.includes("特辑") || it.type.includes("幕后")));
+      if (yg1.length) { playFrom.push("预告"); playUrl.push(yg1.map((it) => it.title + "$" + it.url).join("#")); }
+      if (yg2.length) { playFrom.push("花絮片花"); playUrl.push(yg2.map((it) => it.title + "$" + it.url).join("#")); }
+      if (yg3.length) { playFrom.push("特辑"); playUrl.push(yg3.map((it) => it.title + "$" + it.url).join("#")); }
+    }
+    vod.vod_play_from = playFrom.join("$$$");
+    vod.vod_play_url = playUrl.join("$$$");
+    return {list: [vod]};
+  }
+
+  async searchContent(key, quick, pg) {
+    const body = {
+      version: "25042201",
+      clientType: 1,
+      filterValue: "",
+      uuid: "B1E50847-D25F-4C4B-BBA0-36F0093487F6",
+      retry: 0,
+      query: key,
+      pagenum: 0,
+      isPrefetch: true,
+      pagesize: 30,
+      queryFrom: 0,
+      searchDatakey: "",
+      transInfo: "",
+      isneedQc: true,
+      preQid: "",
+      adClientInfo: "",
+      extraInfo: {
+        isNewMarkLabel: "1",
+        multi_terminal_pc: "1",
+        themeType: "1",
+        sugRelatedIds: "{}",
+        appVersion: "",
+      },
+    };
+    const j = await postJson(SEARCH_API, body, {"User-Agent": UA_SEARCH});
+    const d = (j && j.data) || {};
+    const nonMain = ["：", "#", "特辑", "“", "剪辑", "片花", "独家", "专访", "纯享", "制作", "幕后", "宣传", "MV", "主题曲", "插曲", "彩蛋", "精彩", "集锦", "盘点", "回顾", "解说", "评测", "反应", "reaction"];
+    const isMain = (t) => t && !t.includes("<em>") && !t.includes("</em>") && !nonMain.some((k) => t.includes(k));
+    const isQQ = (sites) => !sites || !Array.isArray(sites) || sites.some((s) => s.enName && s.enName.toLowerCase() === "qq");
+    const out = [];
+    const seen = new Set();
+    const handle = (arr) => {
+      (arr || []).forEach((it) => {
+        const vi = it && it.videoInfo;
+        const id = it && it.doc && it.doc.id;
+        if (!id || !vi || !isMain(vi.title) || !isQQ(vi.playSites)) return;
+        if (seen.has(id)) return;
+        seen.add(id);
+        out.push({vod_id: String(id), vod_name: vi.title, vod_pic: vi.imgUrl || "", vod_remarks: vi.secondLine || ""});
+      });
+    };
+    if (d.normalList) handle(d.normalList.itemList);
+    (d.areaBoxList || []).forEach((box) => handle(box.itemList));
+    return {list: out, page: 1};
+  }
+
+  async playerContent(flag, id, vipFlags) {
+    return {parse: 0, url: String(id || "").split("?")[0], header: {}};
+  }
+}

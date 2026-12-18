@@ -26,10 +26,10 @@ function aesDec(hex) {
   return out.toString(CryptoJS.enc.Utf8);
 }
 
-function post(path, obj) {
-  const res = req(HOST + path, {
+async function post(path, obj) {
+  const res = await req(HOST + path, {
     method: "post",
-    data: {params: aesEnc(obj)},
+    body: JSON.stringify({params: aesEnc(obj)}),
     headers: {"User-Agent": UA, "Content-Type": "application/json"},
     timeout: 15000,
   });
@@ -59,13 +59,13 @@ export function __jsEvalReturn() {
       return JSON.stringify({class: CATS});
     },
     async homeVod() {
-      const r = post("/H5/Category/GetChoiceList", {pid: "1", pageSize: 24, page: 1});
+      const r = await post("/H5/Category/GetChoiceList", {pid: "1", pageSize: 24, page: 1});
       const list = (r && r.list || []).map(vod);
       return JSON.stringify({list});
     },
     async category(tid, pg) {
       const page = parseInt(pg || "1") || 1;
-      const r = post("/H5/Category/GetChoiceList", {pid: String(tid), pageSize: 24, page});
+      const r = await post("/H5/Category/GetChoiceList", {pid: String(tid), pageSize: 24, page});
       const list = (r && r.list || []).map(vod);
       const total = r && r.total ? Number(r.total) : list.length;
       const pagecount = Math.max(1, Math.ceil(total / 24));
@@ -75,8 +75,8 @@ export function __jsEvalReturn() {
       return JSON.stringify({list: []});
     },
     async detail(id) {
-      const info = post("/H5/Resource/GetVodInfo", {vod_id: String(id)});
-      const pl = post("/H5/Resource/GetOnePlayList", {vod_id: String(id), pageSize: 10000, page: 1});
+      const info = await post("/H5/Resource/GetVodInfo", {vod_id: String(id)});
+      const pl = await post("/H5/Resource/GetOnePlayList", {vod_id: String(id), pageSize: 10000, page: 1});
       const vi = (info && info.vodInfo) || {};
       const urls = (pl && pl.urls) || [];
       const playUrl = urls.map(u => (u.name || "正片") + "$" + u.url).join("#");

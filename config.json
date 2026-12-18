@@ -5,21 +5,19 @@
       "key": "极米4k",
       "name": "🇳4K藤🇳",
       "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/lib/js/drpy2.min.js",
+      "api": "https://samuelamg.github.io/dayu-config/tx.js",
       "searchable": 1,
       "quickSearch": 1,
-      "filterable": 1,
-      "ext": "http://192.140.166.17:8864/tx.js"
+      "filterable": 1
     },
     {
       "key": "芒果自家4k1",
       "name": "🇳4K茫🇳",
       "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/lib/libs/1drpy2.min.js",
+      "api": "https://samuelamg.github.io/dayu-config/mgtv.js",
       "searchable": 1,
       "quickSearch": 1,
-      "filterable": 1,
-      "ext": "http://103.236.55.204:5466/mgtv.js"
+      "filterable": 1
     },
     {
       "key": "lvdouyy2",
