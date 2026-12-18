@@ -1198,12 +1198,55 @@ async function resolveHotPlay(id) {
   return null;
 }
 
+// 首页/分类短时缓存（TTL 5 分钟）：只缓存成功且非空结果；读写异常忽略不影响原逻辑
+const LIST_CACHE_TTL = 300000;
+const MGTV_HOME_CACHE_KEY = "mgtv_home_v1";
+
+function mgtvStrHash(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+function mgtvCacheGet(key) {
+  try {
+    const raw = local.get(key);
+    if (!raw) return null;
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o.t !== "number" || !o.d || typeof o.d !== "object") return null;
+    const age = Date.now() - o.t;
+    if (!(age >= 0 && age <= LIST_CACHE_TTL)) return null;
+    return o.d;
+  } catch (e) {
+    return null;
+  }
+}
+
+function mgtvCacheSet(key, data) {
+  try {
+    local.set(key, JSON.stringify({t: Date.now(), d: data}));
+  } catch (e) {}
+}
+
+function mgtvFilterKey(extend) {
+  const e = (extend && typeof extend === "object") ? extend : {};
+  return Object.keys(e).sort().map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(String(e[k] === undefined || e[k] === null ? "" : e[k]))).join("&");
+}
+
+function mgtvCatCacheKey(tid, pn, extend) {
+  const safeTid = String(tid).replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 32);
+  const fk = mgtvFilterKey(extend);
+  return "mgtv_cat_" + safeTid + "_" + pn + "_" + mgtvStrHash(String(tid) + "|" + pn + "|" + fk);
+}
+
 export default class MgtvSpider extends Spider {
   homeContent(filter) {
     return {class: CLASSES, filters: FILTERS};
   }
 
   async homeVideoContent() {
+    const cached = mgtvCacheGet(MGTV_HOME_CACHE_KEY);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const html = await getText("https://pianku.api.mgtv.com/rider/list/pcweb/v3?platform=pcweb&channelId=2&pn=1&pc=20&hudong=1&_support=10000000&kind=a1&area=a1&year=all&sort=all&chargeInfo=all", {"User-Agent": PC_UA, "Referer": "https://www.mgtv.com/"});
     const j = parseJson(html);
     const list = ((j && j.data && j.data.hitDocs) || []).map((it) => ({
@@ -1213,12 +1256,17 @@ export default class MgtvSpider extends Spider {
       vod_remarks: it.updateInfo || (it.rightCorner && it.rightCorner.text) || "",
       type_name: (it.kind || []).slice(0, 2).join(" "),
     }));
-    return {list};
+    const out = {list};
+    if (list.length) mgtvCacheSet(MGTV_HOME_CACHE_KEY, out);
+    return out;
   }
 
   async categoryContent(tid, pg, filter, extend) {
     const f = extend || {};
     const pn = parseInt(pg || "1", 10) || 1;
+    const ck = mgtvCatCacheKey(tid, pn, f);
+    const cached = mgtvCacheGet(ck);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const q = [
       "platform=pcweb",
       "channelId=" + encodeURIComponent(String(tid)),
@@ -1242,7 +1290,9 @@ export default class MgtvSpider extends Spider {
       type_name: (it.kind || []).slice(0, 2).join(" "),
     }));
     const total = (j && j.data && j.data.totalHits) ? Number(j.data.totalHits) : list.length;
-    return {page: pn, pagecount: Math.max(1, Math.ceil(total / 80)), limit: 80, total, list};
+    const out = {page: pn, pagecount: Math.max(1, Math.ceil(total / 80)), limit: 80, total, list};
+    if (list.length) mgtvCacheSet(ck, out);
+    return out;
   }
 
   async hotDetail(vodId) {

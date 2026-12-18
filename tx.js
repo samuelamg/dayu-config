@@ -1055,9 +1055,13 @@ function decodeParseUrl(raw, pageUrl) {
 // 解析结果短时缓存：只缓存解析成功且校验通过的直链，TTL 3 分钟（m3u8 链接可能过期，保守取值）
 const PARSE_CACHE_TTL = 180000;
 const PARSE_CACHE_PREFIX = "tx_parse_";
-const PARSE_TIMEOUT = 6500;
+const PARSE_TIMEOUT = 4500;
 const PARSE_TOTAL_BUDGET = 8000;
 const PARSE_ATTEMPTS = 2;
+// 预留给腾讯官方 getinfo 免费直出兜底（仅免费内容返回完整时长；VIP/试看严格拒绝）
+const OFFICIAL_RESERVE = 1800;
+const OFFICIAL_TIMEOUT = 2500;
+const TENCENT_GETINFO = "https://vv.video.qq.com/getinfo?platform=101001&charge=0&otype=json&defn=shd&defnpayver=1&vids=";
 
 function readParseCache(pageUrl) {
   try {
@@ -1094,19 +1098,64 @@ async function fetchParseOnce(base, pageUrl, timeout) {
   return {url: u, header: j.UA ? {"User-Agent": String(j.UA)} : {}};
 }
 
+// 从腾讯播放页 URL 提取 vid（如 /x/cover/<cid>/<vid>.html）
+function extractTencentVid(pageUrl) {
+  const s = String(pageUrl || "");
+  let m = s.match(/\/([a-zA-Z0-9]{6,24})\.html(?:$|[?#])/);
+  if (m) return m[1];
+  m = s.match(/[?&](?:vid|video_id|vids)=([a-zA-Z0-9]{6,24})/);
+  return m ? m[1] : "";
+}
+
+// 腾讯官方 getinfo 免费内容直出：仅接受完整正片（code=0.0 / exem=0 且 preview 不小于总时长 90%），
+// 实测 VIP 内容虽也返回 fvkey，但实际仅 205s 试看片段（code=0.2 / exem=2），此处直接拒绝
+async function resolveTencentFree(pageUrl, deadline) {
+  const vid = extractTencentVid(pageUrl);
+  if (!vid) return null;
+  const left1 = deadline - Date.now();
+  if (left1 < 300) return null;
+  let text = "";
+  try {
+    text = await getText(TENCENT_GETINFO + encodeURIComponent(vid), {"User-Agent": UA, "Referer": "https://v.qq.com/"}, Math.max(300, Math.min(OFFICIAL_TIMEOUT, left1)));
+  } catch (e) { text = ""; }
+  if (!text) return null;
+  const j = parseQZ(text);
+  if (!j || String(j.code) !== "0.0" || Number(j.exem) !== 0) return null;
+  const vi = j.vl && j.vl.vi && j.vl.vi[0];
+  if (!vi || !vi.fn || !vi.fvkey || !vi.ul || !Array.isArray(vi.ul.ui)) return null;
+  const td = Number(vi.td || 0);
+  const pv = Number(j.preview || 0);
+  if (td > 0 && pv > 0 && pv < td * 0.9) return null;
+  const ui = vi.ul.ui.find((x) => x && typeof x.url === "string" && /^https?:\/\//i.test(x.url));
+  if (!ui) return null;
+  const base = ui.url.endsWith("/") ? ui.url : ui.url + "/";
+  const u = base + vi.fn + "?vkey=" + vi.fvkey;
+  if (!isPlayableUrl(u, pageUrl)) return null;
+  // 轻量探测可播放（Range 取文件头），超时/非 200/206 不采用
+  const left2 = deadline - Date.now();
+  if (left2 < 300) return null;
+  try {
+    const pr = await net.req(u, {headers: {"User-Agent": UA, "Referer": "https://v.qq.com/", "Range": "bytes=0-15"}, timeout: Math.max(300, Math.min(OFFICIAL_TIMEOUT, left2))});
+    if (!pr || pr.error || (Number(pr.code) !== 200 && Number(pr.code) !== 206) || !pr.content) return null;
+  } catch (e) { return null; }
+  return {url: u, header: {"User-Agent": UA, "Referer": "https://v.qq.com/"}};
+}
+
 async function resolveParse(pageUrl) {
   const cached = readParseCache(pageUrl);
   if (cached) return cached;
-  // 实测仅 parsesId=4 对腾讯页可用（5/5，约 0.6s）；parsesId=3 为配置内备用（当前实测快速返回解析失败）
-  // 顺序快速失败并共享 8s 总预算，避免单个接口超时拖到 4×10s
+  // 实测 parsesId=4 仍为主解析源（腾讯页约 0.4~3.5s，但偶发 6s+ 后返回“解析失败”）；
+  // parsesId=3 为配置内备用（多数快速失败）；均失败/超时后走腾讯官方 getinfo 免费直出兜底
+  // （仅 4K短剧等免费内容有效，VIP 内容只返回试看会被拒绝），总预算 8s
   const apis = [
     "http://103.236.55.163:6565/api/index?parsesId=4&appid=10000&videoUrl=",
     "http://103.236.55.163:6565/api/index?parsesId=3&appid=10000&videoUrl=",
   ];
   const deadline = Date.now() + PARSE_TOTAL_BUDGET;
+  const parseDeadline = deadline - OFFICIAL_RESERVE;
   for (const base of apis) {
     for (let attempt = 0; attempt < PARSE_ATTEMPTS; attempt++) {
-      const remain = deadline - Date.now();
+      const remain = parseDeadline - Date.now();
       if (remain < 300) break;
       const started = Date.now();
       const timeout = Math.max(300, Math.min(PARSE_TIMEOUT, remain));
@@ -1115,12 +1164,54 @@ async function resolveParse(pageUrl) {
         writeParseCache(pageUrl, r);
         return r;
       }
-      // 本次已耗时较长（接近超时）：不再重试同一接口，留时间给备用接口
-      if (Date.now() - started > 3000) break;
+      // 本次已耗时较长：不再重试同一接口，留时间给备用接口/官方兜底
+      if (Date.now() - started > 2000) break;
     }
-    if (deadline - Date.now() < 300) break;
+    if (parseDeadline - Date.now() < 300) break;
+  }
+  if (deadline - Date.now() >= 300) {
+    const r = await resolveTencentFree(pageUrl, deadline);
+    if (r) {
+      writeParseCache(pageUrl, r);
+      return r;
+    }
   }
   return null;
+}
+
+// 首页/分类短时缓存（TTL 5 分钟）：只缓存成功且非空结果；读写异常忽略不影响原逻辑
+const LIST_CACHE_TTL = 300000;
+const TX_HOME_CACHE_KEY = "tx_home_v1";
+
+function txStrHash(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+function txCacheGet(key) {
+  try {
+    const raw = local.get(key);
+    if (!raw) return null;
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o.t !== "number" || !o.d || typeof o.d !== "object") return null;
+    const age = Date.now() - o.t;
+    if (!(age >= 0 && age <= LIST_CACHE_TTL)) return null;
+    return o.d;
+  } catch (e) {
+    return null;
+  }
+}
+
+function txCacheSet(key, data) {
+  try {
+    local.set(key, JSON.stringify({t: Date.now(), d: data}));
+  } catch (e) {}
+}
+
+function txCatCacheKey(tid, pg, filterParams) {
+  const safeTid = String(tid).replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 32);
+  return "tx_cat_" + safeTid + "_" + pg + "_" + txStrHash(String(tid) + "|" + pg + "|" + String(filterParams));
 }
 
 export default class TxSpider extends Spider {
@@ -1129,6 +1220,8 @@ export default class TxSpider extends Spider {
   }
 
   async homeVideoContent() {
+    const cached = txCacheGet(TX_HOME_CACHE_KEY);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const all = [];
     const cats = ["100173", "100113", "100119"];
     for (const cid of cats) {
@@ -1139,12 +1232,17 @@ export default class TxSpider extends Spider {
       const j = Math.floor(Math.random() * (i + 1));
       const t = all[i]; all[i] = all[j]; all[j] = t;
     }
-    return {list: all.slice(0, 20)};
+    const out = {list: all.slice(0, 20)};
+    if (out.list.length) txCacheSet(TX_HOME_CACHE_KEY, out);
+    return out;
   }
 
   async categoryContent(tid, pg, filter, extend) {
     const p = parseInt(pg || "1", 10) || 1;
     const fp = buildFilterParams(tid, extend);
+    const ck = txCatCacheKey(tid, p, fp);
+    const cached = txCacheGet(ck);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     let j = await postJson(PAGE_API, pageBody(tid, p, fp));
     if (!j || !j.data) {
       // fallback: try first page context-less
@@ -1154,7 +1252,9 @@ export default class TxSpider extends Spider {
     if (j && j.data && j.data.has_next_page && j.data.next_page_context) {
       try { local.set(pageContextKey(tid, fp), JSON.stringify(j.data.next_page_context)); } catch (e) {}
     }
-    return {page: p, pagecount: list.length ? p + 1 : p, limit: 20, total: list.length, list};
+    const out = {page: p, pagecount: list.length ? p + 1 : p, limit: 20, total: list.length, list};
+    if (list.length) txCacheSet(ck, out);
+    return out;
   }
 
   async detailContent(ids) {
