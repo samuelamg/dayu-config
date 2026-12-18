@@ -1,4 +1,5 @@
 import {Spider, net, joinUrl, local} from "catvod";
+import "./lib/js/crypto-js.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const UA_SEARCH = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.139 Safari/537.36";
@@ -974,6 +975,45 @@ function pageBody(tid, pg) {
   return body;
 }
 
+
+async function resolveParse(pageUrl) {
+  const apis = [
+    "http://103.236.55.163:6565/api/index?parsesId=4&appid=10000&videoUrl=",
+    "http://103.236.55.163:6565/api/index?parsesId=3&appid=10000&videoUrl=",
+  ];
+  for (const base of apis) {
+    const html = await getText(base + encodeURIComponent(pageUrl), {"User-Agent": UA});
+    if (!html) continue;
+    let j = null;
+    try { j = JSON.parse(html); } catch (e) { continue; }
+    if (!j || String(j.code) !== "200" || !j.url) continue;
+    let u = String(j.url);
+    if (!/^http/.test(u)) {
+      let dec = "";
+      try { dec = CryptoJS.enc.Base64.parse(u).toString(CryptoJS.enc.Utf8); } catch (e) {}
+      if (dec.includes("ldmax.cooom")) {
+        const rest = dec.replace("https://ldmax.cooom/", "");
+        if (rest.length >= 16) {
+          const key = rest.substring(0, 16).split("").reverse().join("");
+          try {
+            const out = CryptoJS.AES.decrypt({ciphertext: CryptoJS.enc.Base64.parse(rest.substring(16))}, CryptoJS.enc.Utf8.parse(key), {iv: CryptoJS.enc.Utf8.parse(key), mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7});
+            const plain = out.toString(CryptoJS.enc.Utf8);
+            if (plain) u = plain;
+          } catch (e) {}
+        } else {
+          u = rest;
+        }
+      } else if (/^https?:/.test(dec)) {
+        u = dec;
+      }
+    }
+    if (/^https?:/.test(u)) {
+      return {url: u, header: j.UA ? {"User-Agent": String(j.UA)} : {}};
+    }
+  }
+  return null;
+}
+
 export default class TxSpider extends Spider {
   homeContent(filter) {
     return {class: CLASSES, filters: FILTERS};
@@ -1122,6 +1162,9 @@ export default class TxSpider extends Spider {
   }
 
   async playerContent(flag, id, vipFlags) {
-    return {parse: 0, url: String(id || "").split("?")[0], header: {}};
+    const pageUrl = String(id || "").split("?")[0];
+    const resolved = await resolveParse(pageUrl);
+    if (resolved) return {parse: 0, url: resolved.url, header: resolved.header};
+    return {parse: 0, url: pageUrl, header: {}};
   }
 }
