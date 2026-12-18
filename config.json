@@ -72,7 +72,8 @@
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1,
-      "ext": "http://123.99.197.41:4242/api.php/app/"
+      "ext": "http://123.99.197.41:4242/api.php/app/",
+      "hide": 1
     },
     {
       "key": "lvdoyttta",
@@ -82,7 +83,8 @@
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1,
-      "ext": "http://114.66.55.28:4816/api.php/app/"
+      "ext": "http://114.66.55.28:4816/api.php/app/",
+      "hide": 1
     },
     {
       "key": "Czsapp",
@@ -92,7 +94,8 @@
       "ext": "https://www.czzy66.com/",
       "searchable": 1,
       "quickSearch": 1,
-      "filterable": 1
+      "filterable": 1,
+      "hide": 1
     }
   ]
 }
