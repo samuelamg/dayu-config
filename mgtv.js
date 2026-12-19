@@ -1054,6 +1054,14 @@ const FILTERS = {
 };
 // 少儿(10) 筛选与其它分类同构（chargeInfo/sort/year），接口实测均生效
 FILTERS["10"] = FILTERS["1"].map((g) => ({key: g.key, name: g.name, value: g.value.map((v) => ({n: v.n, v: v.v}))}));
+// 年份列表补上当年（原静态列表只到 2025）
+for (const groups of Object.values(FILTERS)) {
+  for (const g of groups) {
+    if (g.key === "year" && !g.value.some((v) => v.v === "2026")) {
+      g.value.splice(1, 0, {n: "2026", v: "2026"});
+    }
+  }
+}
 
 async function getText(url, headers = {}) {
   try {
