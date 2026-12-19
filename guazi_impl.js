@@ -28,13 +28,20 @@ function aesDec(hex) {
   return out.toString(CryptoJS.enc.Utf8);
 }
 
+const POST_TIMEOUT = 10000;
+const POST_BUDGET = 19000;
+const POST_MIN_ATTEMPT = 500;
+
 async function post(path, obj) {
+  const deadline = Date.now() + POST_BUDGET;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const remain = deadline - Date.now();
+    if (remain < POST_MIN_ATTEMPT) break;
     const res = await req(HOST + path, {
       method: "post",
       body: JSON.stringify({params: aesEnc(obj)}),
       headers: {"User-Agent": UA, "Content-Type": "application/json"},
-      timeout: 15000,
+      timeout: Math.min(POST_TIMEOUT, remain),
     });
     if (!res || !res.content) continue;
     let j;
