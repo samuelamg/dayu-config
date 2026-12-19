@@ -1052,6 +1052,8 @@ const FILTERS = {
     }
   ]
 };
+// 少儿(10) 筛选与其它分类同构（chargeInfo/sort/year），接口实测均生效
+FILTERS["10"] = FILTERS["1"].map((g) => ({key: g.key, name: g.name, value: g.value.map((v) => ({n: v.n, v: v.v}))}));
 
 async function getText(url, headers = {}) {
   try {

@@ -17,6 +17,83 @@ const CATS = [
   {type_id: "6", type_name: "综艺"},
 ];
 
+// CATS.type_id -> /H5/Search/GetConditionList 的 tid（1 电影 / 2 连续剧 / 3 综艺 / 4 动漫 / 0 全部）
+const CAT_QUERY_TID = {"1": 0, "3": 1, "4": 2, "5": 4, "6": 3};
+
+// /Pc/Search/GetCondition 失败时的最小兜底筛选（真实值来自线上接口）
+const FALLBACK_COND = {
+  area: [
+    {name: "地区", value: "0"},
+    {name: "大陆", value: "大陆"},
+    {name: "香港", value: "香港"},
+    {name: "台湾", value: "台湾"},
+    {name: "欧美", value: "俄罗斯,加拿大,德国,意大利,法国,欧美,美国,英国,西班牙"},
+    {name: "日本", value: "日本"},
+    {name: "韩国", value: "韩国"},
+    {name: "泰国", value: "泰国"},
+    {name: "其他", value: "其他,印度,新加坡,马来西亚"},
+  ],
+  year: [
+    {name: "年份", value: "0"},
+    {name: "2026", value: "2026"},
+    {name: "2025", value: "2025"},
+    {name: "2024", value: "2024"},
+    {name: "2023", value: "2023"},
+    {name: "2022", value: "2022"},
+    {name: "2021", value: "2021"},
+    {name: "2020", value: "2020"},
+    {name: "2019", value: "2019"},
+    {name: "2018", value: "2018"},
+    {name: "2017", value: "2017"},
+    {name: "2016", value: "2016"},
+    {name: "10-15年", value: "2015,2014,2013,2012,2011,2010"},
+    {name: "00年代", value: "2000,2001,2002,2003,2004,2005,2006,2007,2008,2009"},
+    {name: "90年代", value: "1990,1991,1992,1993,1994,1995,1996,1997,1998,1999"},
+    {name: "80年代", value: "1980,1981,1982,1983,1984,1985,1986,1987,1988,1989"},
+    {name: "更早", value: "更早"},
+  ],
+  sort: {"0": {name: "综合", value: "d_id"}, "1": {name: "最新", value: "d_addtime"}, "3": {name: "高分", value: "d_score"}},
+};
+
+function buildGuaziFilters(cond) {
+  const out = {};
+  const areas = (cond.area || [])
+    .filter((o) => o && o.name !== "地区" && o.name !== "全部")
+    .map((o) => ({n: String(o.name), v: String(o.value)}));
+  const years = (cond.year || [])
+    .filter((o) => o && o.name !== "年份" && o.name !== "全部")
+    .map((o) => ({n: String(o.name), v: o.name === "更早" ? "更早" : String(o.value)}));
+  const sortObj = cond.sort || {};
+  const sorts = Object.keys(sortObj)
+    .sort((a, b) => Number(a) - Number(b))
+    .map((k) => ({n: String(sortObj[k].name), v: String(sortObj[k].value)}));
+  for (const cat of CATS) {
+    const gs = [];
+    const qt = CAT_QUERY_TID[cat.type_id];
+    const col = (cond.column || []).find((c) => Number(c.value) === Number(qt));
+    const cls = [];
+    if (col && Array.isArray(col.class) && col.class.length > 1) {
+      for (const c of col.class) {
+        const v = String(c.value);
+        cls.push({n: String(c.name), v: v === "0" ? "" : v});
+      }
+    }
+    if (cls.length) gs.push({key: "class", name: "类型", value: cls});
+    if (areas.length) gs.push({key: "area", name: "地区", value: [{n: "全部", v: ""}].concat(areas)});
+    if (years.length) gs.push({key: "year", name: "年份", value: [{n: "全部", v: ""}].concat(years)});
+    if (sorts.length) gs.push({key: "sort", name: "排序", value: sorts});
+    if (gs.length) out[cat.type_id] = gs;
+  }
+  return out;
+}
+
+function normFilterValue(v, dflt) {
+  if (v === undefined || v === null) return dflt;
+  const s = String(v).trim();
+  if (!s || s === "全部") return dflt;
+  return s;
+}
+
 function aesEnc(obj) {
   const text = JSON.stringify(obj);
   return CryptoJS.AES.encrypt(text, KEY, {iv: IV, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7})
@@ -211,7 +288,17 @@ export function __jsEvalReturn() {
   return {
     async init(ext) {},
     async home(filter) {
-      return JSON.stringify({class: CATS});
+      let cond = cacheGet("g_cond");
+      if (!cond || !Array.isArray(cond.area) || !Array.isArray(cond.year)) {
+        const fetched = await post("/Pc/Search/GetCondition", {});
+        if (fetched && Array.isArray(fetched.area) && Array.isArray(fetched.year)) {
+          cond = fetched;
+          cacheSet("g_cond", cond);
+        } else {
+          cond = FALLBACK_COND;
+        }
+      }
+      return JSON.stringify({class: CATS, filters: buildGuaziFilters(cond)});
     },
     async homeVod() {
       const cached = cacheGet("g_home");
@@ -222,13 +309,22 @@ export function __jsEvalReturn() {
       if (list.length) cacheSet("g_home", out);
       return out;
     },
-    async category(tid, pg) {
+    async category(tid, pg, filter, extend) {
       const page = parseInt(pg || "1") || 1;
-      const ck = "g_cat_" + tid + "_" + page;
+      const ext = (extend && typeof extend === "object") ? extend : {};
+      const queryTid = (String(tid) in CAT_QUERY_TID) ? CAT_QUERY_TID[String(tid)] : 0;
+      const area = normFilterValue(ext.area, "0");
+      const year = normFilterValue(ext.year, "0");
+      const sort = normFilterValue(ext.sort, "d_id");
+      const cls = normFilterValue(ext.class, "");
+      const sig = [String(tid), page, area, year, sort, cls].join("|");
+      const ck = "g_cat_" + tid + "_" + page + "_" + strHash(sig);
       const cached = cacheGet(ck);
       if (cached) return cached;
-      const r = await post("/H5/Category/GetChoiceList", {pid: String(tid), pageSize: 24, page});
-      const list = (r && r.list || []).map(vod);
+      const body = {tid: queryTid, area, year, sort, page, pageSize: 24};
+      if (cls && cls !== "0") body.class = cls;
+      const r = await post("/H5/Search/GetConditionList", body);
+      const list = (r && Array.isArray(r.list) ? r.list : []).map(searchVod);
       const total = r && r.total ? Number(r.total) : list.length;
       const pagecount = Math.max(1, Math.ceil(total / 24));
       const out = JSON.stringify({page, pagecount, limit: 24, total, list});

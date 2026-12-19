@@ -23,7 +23,8 @@
       "name": "热门┃APP",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/site5.js",
-      "ext": "http://v.rbotv.cn"
+      "ext": "http://v.rbotv.cn",
+      "filterable": 1
     },
     {
       "key": "天堂",
@@ -54,7 +55,7 @@
       "searchable": 1,
       "quickSearch": 1,
       "ext": "",
-      "filterable": 0
+      "filterable": 1
     },
     {
       "key": "金牌影视",
@@ -62,7 +63,8 @@
       "type": 3,
       "jar": "https://samuelamg.github.io/dayu-config/lr.jar?v=1",
       "api": "csp_Jpys",
-      "ext": "https://www.sizhengxt.com,https://www.jiabaide.cn"
+      "ext": "https://www.sizhengxt.com,https://www.jiabaide.cn",
+      "filterable": 1
     },
     {
       "key": "lvdouyy2",

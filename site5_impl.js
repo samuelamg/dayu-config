@@ -1,8 +1,173 @@
 // 本资源来源于互联网公开渠道，仅可用于个人学习爬虫技术。
 // 严禁将其用于任何商业用途，下载后请于 24 小时内删除，搜索结果均来自源站，本人不承担任何责任。
-let t="";const e=new Set(["泰剧","日剧","美剧","台剧"]),o={"User-Agent":"okhttp-okgo/jeasonlzy",Connection:"Keep-Alive","Accept-Language":"zh-CN,zh;q=0.8"};
+let t="";
+const EXCLUDE_TYPES=new Set(["泰剧","日剧","美剧","台剧"]);
+const HEADERS={"User-Agent":"okhttp-okgo/jeasonlzy",Connection:"Keep-Alive","Accept-Language":"zh-CN,zh;q=0.8"};
 const RB_TTL=300000,RB_CLASS_TTL=600000;
+
 function rbHash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(36)}
 function rbKey(kind,id){return "rb_"+kind+"_"+rbHash(String(t))+"_"+(id||"")}
 function rbGet(k,ttl){try{if(typeof local==="undefined")return null;const raw=local.get(k);if(!raw)return null;const v=typeof raw==="string"?JSON.parse(raw):raw;if(!v||typeof v.t!=="number"||!v.d)return null;const age=Date.now()-v.t;if(!(age>=0&&age<=ttl))return null;return v.d}catch(e){return null}}
-function rbSet(k,d){try{if(typeof local!=="undefined")local.set(k,JSON.stringify({t:Date.now(),d:d}))}catch(e){}}async function r(e){let o=e.ext;"string"==typeof o&&o.startsWith("http")&&(t=o)}async function n(r){const _k=rbKey("class",""),_c=rbGet(_k,RB_CLASS_TTL);if(_c&&Array.isArray(_c.class)&&_c.class.length)return JSON.stringify({class:_c.class});if(!t)return JSON.stringify({class:[]});const n=await req(`${t}/v3/type/top_type`,{method:"post",data:_(),postType:"form",headers:o}),a=JSON.parse(n.content);let s=[];for(const t of a.data.list)e.has(t.type_name)||s.push({type_id:t.type_id.toString(),type_name:t.type_name});const _out={class:s};if(s.length)rbSet(_k,_out);return JSON.stringify(_out)}async function a(){const _k=rbKey("home",""),_c=rbGet(_k,RB_TTL);if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify({list:_c.list});if(!t)return JSON.stringify({list:[]});const r=await req(`${t}/v3/type/tj_vod`,{method:"post",data:_({"":""}),postType:"form",headers:o}),n=JSON.parse(r.content).data;let a=[];a.push(...c(n.cai||[])),a.push(...c(n.loop||[]));for(const t of n.type_vod||[])e.has(t.type_name)||a.push(...c(t.vod||[]));const _out={list:a};if(a.length)rbSet(_k,_out);return JSON.stringify(_out)}async function s(e,r,n,a){const _k=rbKey("cat",encodeURIComponent(String(e))+"_"+encodeURIComponent(String(r))),_c=rbGet(_k,RB_TTL);if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);if(!t)return JSON.stringify({list:[]});const s=await req(`${t}/v3/home/type_search`,{method:"post",data:_({type_id:e.toString(),page:r.toString()}),postType:"form",headers:o}),i=JSON.parse(s.content),_out={list:c(i.data.list),page:parseInt(r)};if(_out.list.length)rbSet(_k,_out);return JSON.stringify(_out)}async function i(e,r,n=1){if(!t)return JSON.stringify({list:[]});const a=await req(`${t}/v3/home/search`,{method:"post",data:_({keyword:e}),postType:"form",headers:o});let s=c(JSON.parse(a.content).data.list);return JSON.stringify({list:s,page:parseInt(n||"1")})}async function p(e){const _k=rbKey("detail",encodeURIComponent(String(e))),_c=rbGet(_k,RB_TTL);if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);if(!t)return JSON.stringify({list:[]});const r=await req(`${t}/v3/home/vod_details`,{method:"post",data:_({vod_id:e.toString()}),postType:"form",headers:o}),n=JSON.parse(r.content).data;let a=[],s=[];for(const t of n.vod_play_list){const e=t.parse_urls.join(",");let o=[];for(const r of t.urls)o.push(`${r.name}$${r.url}@${e}@${t.ua||""}@${t.referer||""}`);s.push(o.join("#"));let r=(t.title||t.name||"").replace(/[\(（](?:点击|换)[^)]*[\)）]|[Z▶❤【].*/g,"");r===t.flag?a.push(r):a.push(`${r}(${t.flag})`)}const i={vod_id:n.vod_id.toString(),vod_name:n.vod_name,vod_pic:n.vod_pic||n.vod_pic_thumb,vod_remarks:n.vod_remarks,vod_year:n.vod_year,vod_area:n.vod_area,vod_actor:n.vod_actor,vod_director:n.vod_director,vod_content:n.vod_content,vod_play_from:a.join("$$$"),vod_play_url:s.join("$$$"),type_name:n.vod_class};const _out={list:[i]};if(i.vod_id&&i.vod_play_url)rbSet(_k,_out);return JSON.stringify(_out)}async function d(t,e,r){const n=e.split("@"),a=n[0],s=n[1]?n[1].split(","):[],i=n[2]||"",p=n[3]||"";let d={};i&&(d["User-Agent"]=i),p&&(d.Referer=p);let c="",_=0;for(const t of s)if(t.startsWith("http"))try{const e=await req(t+a,{headers:o}),r=JSON.parse(e.content);if(r.url&&r.url.startsWith("http")){c=r.url;break}}catch(t){}return!c&&a.startsWith("http")&&(c=a,/(?:www\.iqiyi|v\.qq|v\.youku|www\.mgtv|www\.bilibili)\.com/.test(a)&&(_=1)),JSON.stringify({parse:_,url:c,header:d})}function c(t){let e=[];for(const o of t)try{"首页轮播"!==o.vod_name&&e.push({vod_id:o.vod_id.toString(),vod_name:o.vod_name,vod_pic:o.vod_pic||o.vod_pic_thumb,vod_remarks:o.vod_remarks,type_name:o.type_name,vod_year:o.vod_year})}catch(t){}return e}function _(t={}){const e=Math.floor(Date.now()/1e3).toString();return{...t,sign:md5X("7gp0bnd2sr85ydii2j32pcypscoc4w6c7g5spl"+e),timestamp:e}}export function __jsEvalReturn(){return{init:r,home:n,homeVod:a,category:s,search:i,detail:p,play:d}}
+function rbSet(k,d){try{if(typeof local!=="undefined")local.set(k,JSON.stringify({t:Date.now(),d:d}))}catch(e){}}
+function rbSign(t={}){const e=Math.floor(Date.now()/1e3).toString();return{...t,sign:md5X("7gp0bnd2sr85ydii2j32pcypscoc4w6c7g5spl"+e),timestamp:e}}
+function rbVodList(list){const out=[];for(const o of list)try{"首页轮播"!==o.vod_name&&out.push({vod_id:o.vod_id.toString(),vod_name:o.vod_name,vod_pic:o.vod_pic||o.vod_pic_thumb,vod_remarks:o.vod_remarks,type_name:o.type_name,vod_year:o.vod_year})}catch(e){}return out}
+
+// 把 top_type 的数组转成筛选选项：全部 -> ""（请求时不传该参数）
+function rbValues(arr){
+  const out=[],seen={};
+  for(const x of (Array.isArray(arr)?arr:[])){
+    const raw=(x===undefined||x===null)?"":String(x);
+    const v=(raw==="全部")?"":raw;
+    if(seen[v])continue;
+    seen[v]=1;
+    out.push({n:raw||"全部",v});
+  }
+  return out;
+}
+function rbFiltersOf(item){
+  const gs=[];
+  if(Array.isArray(item.extend)){const values=rbValues(item.extend);if(values.length>1)gs.push({key:"class",name:"类型",value:values})}
+  if(Array.isArray(item.area)){const values=rbValues(item.area);if(values.length>1)gs.push({key:"area",name:"地区",value:values})}
+  if(Array.isArray(item.year)){const values=rbValues(item.year);if(values.length>1)gs.push({key:"year",name:"年份",value:values})}
+  return gs;
+}
+function rbCatFilter(extend){
+  const ext=(extend&&typeof extend==="object")?extend:{};
+  const q={},parts=[];
+  for(const k of ["class","area","year"]){
+    let v=ext[k];
+    if(v===undefined||v===null)continue;
+    v=String(v);
+    if(v===""||v==="全部")continue;
+    q[k]=v;
+    parts.push(k+"="+encodeURIComponent(v));
+  }
+  parts.sort();
+  return {q,fk:parts.join("&")};
+}
+
+async function init(e){let o=e.ext;"string"==typeof o&&o.startsWith("http")&&(t=o)}
+
+async function home(r){
+  const _k=rbKey("class",""),_c=rbGet(_k,RB_CLASS_TTL);
+  if(_c&&Array.isArray(_c.class)&&_c.class.length&&_c.filters&&typeof _c.filters==="object")return JSON.stringify({class:_c.class,filters:_c.filters});
+  if(!t)return JSON.stringify({class:[],filters:{}});
+  const stale=(_c&&Array.isArray(_c.class)&&_c.class.length)?_c:null;
+  let j=null;
+  try{
+    const res=await req(`${t}/v3/type/top_type`,{method:"post",data:rbSign(),postType:"form",headers:HEADERS});
+    j=JSON.parse(res.content);
+  }catch(e){
+    if(stale)return JSON.stringify({class:stale.class,filters:stale.filters||{}});
+    throw e;
+  }
+  const classes=[],filters={};
+  for(const item of ((j&&j.data&&j.data.list)||[])){
+    if(EXCLUDE_TYPES.has(item.type_name))continue;
+    const tid=String(item.type_id);
+    classes.push({type_id:tid,type_name:item.type_name});
+    const gs=rbFiltersOf(item);
+    if(gs.length)filters[tid]=gs;
+  }
+  const _out={class:classes,filters};
+  if(classes.length)rbSet(_k,_out);
+  return JSON.stringify(_out);
+}
+
+async function homeVod(){
+  const _k=rbKey("home",""),_c=rbGet(_k,RB_TTL);
+  if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify({list:_c.list});
+  if(!t)return JSON.stringify({list:[]});
+  const r=await req(`${t}/v3/type/tj_vod`,{method:"post",data:rbSign({"":""}),postType:"form",headers:HEADERS});
+  const n=JSON.parse(r.content).data;
+  const list=[];
+  list.push(...rbVodList(n.cai||[]));
+  list.push(...rbVodList(n.loop||[]));
+  for(const t of n.type_vod||[])EXCLUDE_TYPES.has(t.type_name)||list.push(...rbVodList(t.vod||[]));
+  const _out={list};
+  if(list.length)rbSet(_k,_out);
+  return JSON.stringify(_out);
+}
+
+async function category(e,r,n,a){
+  const f=rbCatFilter(a);
+  const _k=rbKey("cat",encodeURIComponent(String(e))+"_"+encodeURIComponent(String(r))+(f.fk?"_"+rbHash(f.fk):""));
+  const _c=rbGet(_k,RB_TTL);
+  if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);
+  if(!t)return JSON.stringify({list:[],page:parseInt(r)});
+  const data=rbSign({type_id:e.toString(),page:r.toString()});
+  Object.assign(data,f.q);
+  const res=await req(`${t}/v3/home/type_search`,{method:"post",data,postType:"form",headers:HEADERS});
+  const j=JSON.parse(res.content);
+  const _out={list:rbVodList((j&&j.data&&j.data.list)||[]),page:parseInt(r)};
+  if(_out.list.length)rbSet(_k,_out);
+  return JSON.stringify(_out);
+}
+
+async function search(keyword,quick,pg=1){
+  if(!t)return JSON.stringify({list:[]});
+  const r=await req(`${t}/v3/home/search`,{method:"post",data:rbSign({keyword}),postType:"form",headers:HEADERS});
+  const list=rbVodList(JSON.parse(r.content).data.list);
+  return JSON.stringify({list,page:parseInt(pg||"1")});
+}
+
+async function detail(vodId){
+  const _k=rbKey("detail",encodeURIComponent(String(vodId))),_c=rbGet(_k,RB_TTL);
+  if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);
+  if(!t)return JSON.stringify({list:[]});
+  const r=await req(`${t}/v3/home/vod_details`,{method:"post",data:rbSign({vod_id:vodId.toString()}),postType:"form",headers:HEADERS});
+  const n=JSON.parse(r.content).data;
+  let froms=[],plays=[];
+  for(const row of n.vod_play_list){
+    const parseUrls=row.parse_urls.join(",");
+    let urls=[];
+    for(const u of row.urls)urls.push(`${u.name}$${u.url}@${parseUrls}@${row.ua||""}@${row.referer||""}`);
+    plays.push(urls.join("#"));
+    let name=(row.title||row.name||"").replace(/[\(（](?:点击|换)[^)]*[\)）]|[Z▶❤【].*/g,"");
+    name===row.flag?froms.push(name):froms.push(`${name}(${row.flag})`);
+  }
+  const vod={
+    vod_id:n.vod_id.toString(),
+    vod_name:n.vod_name,
+    vod_pic:n.vod_pic||n.vod_pic_thumb,
+    vod_remarks:n.vod_remarks,
+    vod_year:n.vod_year,
+    vod_area:n.vod_area,
+    vod_actor:n.vod_actor,
+    vod_director:n.vod_director,
+    vod_content:n.vod_content,
+    vod_play_from:froms.join("$$$"),
+    vod_play_url:plays.join("$$$"),
+    type_name:n.vod_class
+  };
+  const _out={list:[vod]};
+  if(vod.vod_id&&vod.vod_play_url)rbSet(_k,_out);
+  return JSON.stringify(_out);
+}
+
+async function play(flag,id,vipFlags){
+  const parts=id.split("@"),url=parts[0];
+  const parsers=parts[1]?parts[1].split(","):[];
+  const ua=parts[2]||"",referer=parts[3]||"";
+  let headers={};
+  if(ua)headers["User-Agent"]=ua;
+  if(referer)headers.Referer=referer;
+  let direct="",parse=0;
+  for(const p of parsers){
+    if(!p.startsWith("http"))continue;
+    try{
+      const res=await req(p+url,{headers:HEADERS});
+      const j=JSON.parse(res.content);
+      if(j.url&&j.url.startsWith("http")){direct=j.url;break}
+    }catch(e){}
+  }
+  if(!direct&&url.startsWith("http")){
+    direct=url;
+    if(/(?:www\.iqiyi|v\.qq|v\.youku|www\.mgtv|www\.bilibili)\.com/.test(url))parse=1;
+  }
+  return JSON.stringify({parse,url:direct,header:headers});
+}
+
+export function __jsEvalReturn(){
+  return {init,home,homeVod,category,search,detail,play};
+}
