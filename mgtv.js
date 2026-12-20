@@ -1249,6 +1249,13 @@ function mgtvCatCacheKey(tid, pn, extend) {
   return "mgtv_cat_" + safeTid + "_" + pn + "_" + mgtvStrHash(String(tid) + "|" + pn + "|" + fk);
 }
 
+// 详情缓存 key（普通详情与 hot: 详情都走这里，TTL 与首页/分类共用 5 分钟）
+function mgtvDetailCacheKey(id) {
+  const s = String(id == null ? "" : id);
+  const safe = s.replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 48);
+  return "mgtv_detail_" + safe + "_" + mgtvStrHash(s);
+}
+
 export default class MgtvSpider extends Spider {
   homeContent(filter) {
     return {class: CLASSES, filters: FILTERS};
@@ -1337,115 +1344,126 @@ export default class MgtvSpider extends Spider {
 
   async detailContent(ids) {
     const id = String(ids[0] || "");
-    if (id.indexOf("hot:") === 0) return await this.hotDetail(id.slice(4));
-    const headers = {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"};
-    let html = await getText("https://pcweb.api.mgtv.com/episode/list?page=1&size=50&video_id=" + encodeURIComponent(id), headers);
-    let j = parseJson(html);
-    if (!j || !j.data) return {list: []};
-    const data = j.data;
-    const first = (data.list && data.list[0]) || (data.series && data.series[0]) || {};
+    const ck = mgtvDetailCacheKey(id);
+    const cached = mgtvCacheGet(ck);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
+    let out;
+    if (id.indexOf("hot:") === 0) {
+      out = await this.hotDetail(id.slice(4));
+    } else {
+      const headers = {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"};
+      let html = await getText("https://pcweb.api.mgtv.com/episode/list?page=1&size=50&video_id=" + encodeURIComponent(id), headers);
+      let j = parseJson(html);
+      if (!j || !j.data) return {list: []};
+      const data = j.data;
+      const first = (data.list && data.list[0]) || (data.series && data.series[0]) || {};
 
-    // 优先用视频 info 接口：页面 HTML 的 pdfh 解析在 FongMi 上字段错位/为空
-    let vod = null;
-    const vid = first.video_id || first.videoId || first.clip_id || first.clipId;
-    if (vid) {
-      const ij = parseJson(await getText("https://pcweb.api.mgtv.com/video/info?vid=" + encodeURIComponent(vid), headers));
-      const info = ij && ij.data && ij.data.info;
-      if (info) {
-        const kw = String(((ij.data.video || {}).keyWord) || "").trim().split(/\s+/).filter(Boolean);
-        const det = info.detail || {};
-        vod = {
-          vod_id: id,
-          vod_name: info.title || info.clipName || kw[0] || "",
-          // detail.kind 最可靠；无 detail 时再按 keyWord 第3个词作类型启发式解析
-          type_name: String(det.kind || kw[2] || info.fstlvlType || "").replace(/\s*\/\s*/g, ","),
-          vod_area: det.area || "",
-          vod_year: String(det.releaseTime || "").slice(0, 4),
-          // keyWord 第2个通常为导演、其后为演员；detail 里 leader/director 更准，优先用
-          vod_actor: String(det.leader || "").replace(/\s*\/\s*/g, ",") || kw.slice(3).join(","),
-          vod_director: det.director || kw[1] || "",
-          vod_content: stripHtml(det.story || info.desc || ""),
-          vod_remarks: det.updateInfo || (data.total ? "全" + data.total + "集" : ""),
-          vod_pic: info.clipImage2 || info.clipImage || info.videoImage || "",
-          vod_play_from: "mgtv",
-        };
+      // 优先用视频 info 接口：页面 HTML 的 pdfh 解析在 FongMi 上字段错位/为空
+      let vod = null;
+      const vid = first.video_id || first.videoId || first.clip_id || first.clipId;
+      if (vid) {
+        const ij = parseJson(await getText("https://pcweb.api.mgtv.com/video/info?vid=" + encodeURIComponent(vid), headers));
+        const info = ij && ij.data && ij.data.info;
+        if (info) {
+          const kw = String(((ij.data.video || {}).keyWord) || "").trim().split(/\s+/).filter(Boolean);
+          const det = info.detail || {};
+          vod = {
+            vod_id: id,
+            vod_name: info.title || info.clipName || kw[0] || "",
+            // detail.kind 最可靠；无 detail 时再按 keyWord 第3个词作类型启发式解析
+            type_name: String(det.kind || kw[2] || info.fstlvlType || "").replace(/\s*\/\s*/g, ","),
+            vod_area: det.area || "",
+            vod_year: String(det.releaseTime || "").slice(0, 4),
+            // keyWord 第2个通常为导演、其后为演员；detail 里 leader/director 更准，优先用
+            vod_actor: String(det.leader || "").replace(/\s*\/\s*/g, ",") || kw.slice(3).join(","),
+            vod_director: det.director || kw[1] || "",
+            vod_content: stripHtml(det.story || info.desc || ""),
+            vod_remarks: det.updateInfo || (data.total ? "全" + data.total + "集" : ""),
+            vod_pic: info.clipImage2 || info.clipImage || info.videoImage || "",
+            vod_play_from: "mgtv",
+          };
+        }
       }
-    }
 
-    if (!vod) {
-      // 旧逻辑：info 接口失败时保留 HTML 解析兜底
-      let ourl = first.url || "";
-      if (ourl && !/^http/.test(ourl)) ourl = "https://www.mgtv.com" + ourl;
-      let page = "";
-      if (ourl) {
-        page = await getText(ourl, headers);
-        if (page.includes("window.location =")) {
-          const meta = pdfh(page, "meta[http-equiv=refresh]&&content");
-          if (meta && meta.includes("url=")) {
-            ourl = meta.split("url=")[1];
-            page = await getText(ourl, headers);
+      if (!vod) {
+        // 旧逻辑：info 接口失败时保留 HTML 解析兜底
+        let ourl = first.url || "";
+        if (ourl && !/^http/.test(ourl)) ourl = "https://www.mgtv.com" + ourl;
+        let page = "";
+        if (ourl) {
+          page = await getText(ourl, headers);
+          if (page.includes("window.location =")) {
+            const meta = pdfh(page, "meta[http-equiv=refresh]&&content");
+            if (meta && meta.includes("url=")) {
+              ourl = meta.split("url=")[1];
+              page = await getText(ourl, headers);
+            }
           }
         }
-      }
-      vod = {vod_id: id, vod_play_from: "mgtv"};
-      try {
-        const details = pdfh(page, ".m-details&&Html").replace(/h1>/, "h6>").replace(/div/g, "br");
-        let actor, director, time;
-        if (/播出时间/.test(details)) {
-          actor = pdfh(page, "p:eq(5)&&Text").substr(0, 25);
-          director = pdfh(page, "p:eq(4)&&Text");
-          time = pdfh(page, "p:eq(3)&&Text");
-        } else {
-          actor = pdfh(page, "p:eq(4)&&Text").substr(0, 25);
-          director = pdfh(page, "p:eq(3)&&Text");
-          time = "已完结";
+        vod = {vod_id: id, vod_play_from: "mgtv"};
+        try {
+          const details = pdfh(page, ".m-details&&Html").replace(/h1>/, "h6>").replace(/div/g, "br");
+          let actor, director, time;
+          if (/播出时间/.test(details)) {
+            actor = pdfh(page, "p:eq(5)&&Text").substr(0, 25);
+            director = pdfh(page, "p:eq(4)&&Text");
+            time = pdfh(page, "p:eq(3)&&Text");
+          } else {
+            actor = pdfh(page, "p:eq(4)&&Text").substr(0, 25);
+            director = pdfh(page, "p:eq(3)&&Text");
+            time = "已完结";
+          }
+          const img = pd(page, ".video-img&&img&&src");
+          const content = pdfh(page, ".desc&&Text").split("简介：")[1] || "";
+          const name = pdfh(page, ".vt-txt&&Text");
+          const typeName = pdfh(page, "p:eq(0)&&Text").substr(0, 6);
+          vod.vod_name = name || typeName;
+          vod.type_name = typeName;
+          vod.vod_area = pdfh(page, "p:eq(1)&&Text");
+          vod.vod_actor = actor;
+          vod.vod_director = director;
+          vod.vod_remarks = time;
+          vod.vod_pic = img;
+          vod.vod_content = content;
+        } catch (e) {
+          vod.vod_name = vod.vod_name || "";
         }
-        const img = pd(page, ".video-img&&img&&src");
-        const content = pdfh(page, ".desc&&Text").split("简介：")[1] || "";
-        const name = pdfh(page, ".vt-txt&&Text");
-        const typeName = pdfh(page, "p:eq(0)&&Text").substr(0, 6);
-        vod.vod_name = name || typeName;
-        vod.type_name = typeName;
-        vod.vod_area = pdfh(page, "p:eq(1)&&Text");
-        vod.vod_actor = actor;
-        vod.vod_director = director;
-        vod.vod_remarks = time;
-        vod.vod_pic = img;
-        vod.vod_content = content;
-      } catch (e) {
-        vod.vod_name = vod.vod_name || "";
       }
-    }
 
-    const eps = [];
-    const addPage = (d) => {
-      ((d && d.list) || []).forEach((it) => {
-        if ((d.total === 1 && d.list.length === 1) || it.isIntact == "1") {
-          const u = /^http/.test(it.url || "") ? it.url : "https://www.mgtv.com" + (it.url || "");
-          if (u && u !== "https://www.mgtv.com") eps.push((it.t4 || it.t1 || "") + "$" + u);
-        }
-      });
-    };
-    addPage(data);
-    const totalPage = parseInt(data.total_page || "1", 10) || 1;
-    for (let i = 2; i <= totalPage; i++) {
-      const p = await getText("https://pcweb.api.mgtv.com/episode/list?page=" + i + "&size=50&video_id=" + encodeURIComponent(id), headers);
-      const pj = parseJson(p);
-      if (pj && pj.data) addPage(pj.data);
+      const eps = [];
+      const addPage = (d) => {
+        ((d && d.list) || []).forEach((it) => {
+          if ((d.total === 1 && d.list.length === 1) || it.isIntact == "1") {
+            const u = /^http/.test(it.url || "") ? it.url : "https://www.mgtv.com" + (it.url || "");
+            if (u && u !== "https://www.mgtv.com") eps.push((it.t4 || it.t1 || "") + "$" + u);
+          }
+        });
+      };
+      addPage(data);
+      const totalPage = parseInt(data.total_page || "1", 10) || 1;
+      for (let i = 2; i <= totalPage; i++) {
+        const p = await getText("https://pcweb.api.mgtv.com/episode/list?page=" + i + "&size=50&video_id=" + encodeURIComponent(id), headers);
+        const pj = parseJson(p);
+        if (pj && pj.data) addPage(pj.data);
+      }
+      vod.vod_play_url = eps.join("#");
+      try {
+        const map = local.get("mgtv_titles") || {};
+        eps.forEach((line) => {
+          const i = line.indexOf("$");
+          if (i > 0) {
+            const u = line.slice(i + 1).split("?")[0];
+            map[u] = vod.vod_name || "";
+          }
+        });
+        local.set("mgtv_titles", map);
+      } catch (e) {}
+      out = {list: [vod]};
     }
-    vod.vod_play_url = eps.join("#");
-    try {
-      const map = local.get("mgtv_titles") || {};
-      eps.forEach((line) => {
-        const i = line.indexOf("$");
-        if (i > 0) {
-          const u = line.slice(i + 1).split("?")[0];
-          map[u] = vod.vod_name || "";
-        }
-      });
-      local.set("mgtv_titles", map);
-    } catch (e) {}
-    return {list: [vod]};
+    // 只缓存成功且非空的详情（含 hot: 详情）；空结果/接口失败不缓存
+    const v0 = out && out.list && out.list[0];
+    if (v0 && (v0.vod_name || v0.vod_play_url)) mgtvCacheSet(ck, out);
+    return out;
   }
 
   async searchContent(key, quick, pg) {

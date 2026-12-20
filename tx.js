@@ -3287,6 +3287,13 @@ function txCatCacheKey(tid, pg, filterParams) {
   return "tx_cat_" + safeTid + "_" + pg + "_" + txStrHash(String(tid) + "|" + pg + "|" + String(filterParams));
 }
 
+// 详情缓存 key（TTL 与首页/分类共用 5 分钟）：安全编码 + hash 防止特殊字符/截断碰撞
+function txDetailCacheKey(cid) {
+  const s = String(cid == null ? "" : cid);
+  const safe = s.replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 48);
+  return "tx_detail_" + safe + "_" + txStrHash(s);
+}
+
 export default class TxSpider extends Spider {
   homeContent(filter) {
     return {class: CLASSES, filters: FILTERS};
@@ -3332,6 +3339,9 @@ export default class TxSpider extends Spider {
 
   async detailContent(ids) {
     const cid = String(ids[0] || "");
+    const ck = txDetailCacheKey(cid);
+    const cached = txCacheGet(ck);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const input = "https://node.video.qq.com/x/api/float_vinfo2?cid=" + encodeURIComponent(cid);
     const html = await getText(input);
     let json = null;
@@ -3394,7 +3404,11 @@ export default class TxSpider extends Spider {
     }
     vod.vod_play_from = playFrom.join("$$$");
     vod.vod_play_url = playUrl.join("$$$");
-    return {list: [vod]};
+    const out = {list: [vod]};
+    // 只缓存成功且非空的详情；空结果/接口失败不缓存
+    const v0 = out.list[0];
+    if (v0 && (v0.vod_name || v0.vod_play_url)) txCacheSet(ck, out);
+    return out;
   }
 
   async searchContent(key, quick, pg) {
