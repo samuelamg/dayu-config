@@ -3394,10 +3394,8 @@ export default class TxSpider extends Spider {
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const all = [];
     const cats = ["100173", "100113", "100119"];
-    for (const cid of cats) {
-      const j = await postJson(PAGE_API, pageBody(cid, 1));
-      videoItems(j).forEach((v) => all.push(v));
-    }
+    const results = await Promise.all(cats.map((cid) => postJson(PAGE_API, pageBody(cid, 1))));
+    results.forEach((j) => videoItems(j).forEach((v) => all.push(v)));
     for (let i = all.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       const t = all[i]; all[i] = all[j]; all[j] = t;
