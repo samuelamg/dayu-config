@@ -189,16 +189,34 @@ export default class MaccmsSpider extends Spider {
   constructor() {
     super();
     this.base = "";
+    this.baseList = [];
     this.baseKey = "";
     this.tag = "";
+    this.activeBase = "";
   }
 
   init(ext) {
-    if (typeof ext === "string") this.base = ext.trim();
-    else if (ext && typeof ext === "object") this.base = String(ext.base || ext.api || ext.ext || "").trim();
-    if (this.base && !/^https?:\/\//i.test(this.base)) this.base = "https://" + this.base;
+    let raw = "";
+    if (typeof ext === "string") raw = ext;
+    else if (ext && typeof ext === "object") raw = String(ext.base || ext.api || ext.ext || "");
+    const list = [];
+    const seen = {};
+    String(raw || "").split("|").forEach((part) => {
+      let b = String(part || "").trim();
+      if (!b) return;
+      if (!/^https?:\/\//i.test(b)) b = "https://" + b;
+      b = normBase(b);
+      // 过滤非法/空段：必须带协议、合法域名（可带数字端口）与可选路径
+      if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?(\/|$)/i.test(b) || seen[b]) return;
+      seen[b] = 1;
+      list.push(b);
+    });
+    this.baseList = list;
+    this.base = list.length ? list[0] : "";
     this.baseKey = normBase(this.base);
-    this.tag = strHash(this.baseKey);
+    this.activeBase = this.base;
+    // 单 base 保持原有 tag；多 base 用整条 baseList 生成独立 tag
+    this.tag = list.length <= 1 ? strHash(this.baseKey) : strHash(list.join("|"));
   }
 
   _cacheKey(kind) {
@@ -210,16 +228,38 @@ export default class MaccmsSpider extends Spider {
   }
 
   async fetchJson(params) {
-    const url = apiUrl(this.base, params);
-    if (!url) return null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const r = await net.req(url, {headers: {"User-Agent": UA, "Accept": "application/json,*/*"}, timeout: 12000});
-        if (r && !r.error && Number(r.code) >= 200 && Number(r.code) < 300) {
-          const text = String(r.content || "").trim();
-          if (text && (text[0] === "{" || text[0] === "[")) return JSON.parse(text);
-        }
-      } catch (e) {}
+    const list = this.baseList && this.baseList.length ? this.baseList : (this.base ? [this.base] : []);
+    if (!list.length) return null;
+    // 从上次成功的 base 开始，失败时依次降级到后面的地址
+    const start = Math.max(0, list.indexOf(this.activeBase));
+    const wantClass = !!(params && params.ac === "list");
+    for (let i = 0; i < list.length; i++) {
+      const base = list[(start + i) % list.length];
+      const url = apiUrl(base, params);
+      if (!url) continue;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let emptyData = false;
+        try {
+          const r = await net.req(url, {headers: {"User-Agent": UA, "Accept": "application/json,*/*"}, timeout: 12000});
+          if (r && !r.error && Number(r.code) >= 200 && Number(r.code) < 300) {
+            const text = String(r.content || "").trim();
+            if (text && (text[0] === "{" || text[0] === "[")) {
+              let j = null;
+              try { j = JSON.parse(text); } catch (e) { j = null; }
+              if (j && typeof j === "object") {
+                // 解析成功但目标数据为空也视为失败，切下一个 base
+                const arr = wantClass ? j.class : j.list;
+                if (Array.isArray(arr) && arr.length > 0) {
+                  this.activeBase = base;
+                  return j;
+                }
+                emptyData = true;
+              }
+            }
+          }
+        } catch (e) {}
+        if (emptyData) break; // JSON 有效但为空：不再重试本 base，直接降级
+      }
     }
     return null;
   }
