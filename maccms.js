@@ -7,9 +7,23 @@ const DETAIL_CACHE_TTL = 30 * 60 * 1000; // 详情 30 分钟
 const CACHE_MAX_KEYS = 200; // 每个 base 缓存索引上限
 
 // 多 base 降级超时/重试策略：三 base 全挂时避免最坏 72s 卡顿
-const BASE_TIMEOUT = 8000; // 单次请求超时 8s
-const BASE_RETRY = 1; // 非超时失败最多重试 1 次（即每 base 至多 2 次）
-const TOTAL_BUDGET = 20000; // 单次 fetchJson 总耗时预算 20s
+const BASE_TIMEOUT = 8000; // 单次请求超时 8s（默认）
+const BASE_RETRY = 1; // 非超时失败最多重试 1 次（即每 base 至多 2 次，默认）
+const TOTAL_BUDGET = 20000; // 单次 fetchJson 总耗时预算 20s（默认）
+// 站点级 timeout / retry / budget 合法范围，非法值回退默认
+const PARAM_LIMITS = {
+  timeout: [1000, 20000],
+  retry: [0, 2],
+  budget: [5000, 30000],
+};
+
+// 解析整数参数：非数字/越界/非整数一律回退默认值
+function intParam(v, def, min, max) {
+  if (v === undefined || v === null || v === "" || typeof v === "boolean") return def;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) return def;
+  return Math.round(n);
+}
 
 function normSearchText(s) {
   return String(s || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
@@ -209,19 +223,57 @@ export default class MaccmsSpider extends Spider {
     this.baseKey = "";
     this.tag = "";
     this.activeBase = "";
+    this.timeout = BASE_TIMEOUT;
+    this.retry = BASE_RETRY;
+    this.budget = TOTAL_BUDGET;
   }
 
   init(ext) {
     let raw = "";
-    if (typeof ext === "string") raw = ext;
-    else if (ext && typeof ext === "object") raw = String(ext.base || ext.api || ext.ext || "");
+    let pTimeout;
+    let pRetry;
+    let pBudget;
+    const takeObj = (o) => {
+      raw = String(o.base || o.api || o.ext || "");
+      pTimeout = o.timeout;
+      pRetry = o.retry;
+      pBudget = o.budget;
+    };
+    if (typeof ext === "string") {
+      let s = ext.trim();
+      // JSON 字符串：{"base":"url1|url2","timeout":12000,"retry":0,"budget":20000}
+      if (s.charAt(0) === "{") {
+        let o = null;
+        try { o = JSON.parse(s); } catch (e) { o = null; }
+        if (o && typeof o === "object" && !Array.isArray(o)) takeObj(o);
+        else raw = s;
+      } else {
+        raw = s;
+      }
+    } else if (ext && typeof ext === "object" && !Array.isArray(ext)) {
+      takeObj(ext);
+    }
     const list = [];
     const seen = {};
     String(raw || "").split("|").forEach((part) => {
-      let b = String(part || "").trim();
-      if (!b) return;
-      if (!/^https?:\/\//i.test(b)) b = "https://" + b;
-      b = normBase(b);
+      let seg = String(part || "").trim();
+      if (!seg) return;
+      if (!/^https?:\/\//i.test(seg)) {
+        // 非 http 段：形如 key=value（key 仅字母数字）视为参数，未知 key 忽略；其余按裸域名补 https
+        const eq = seg.indexOf("=");
+        if (eq > 0) {
+          const k = seg.slice(0, eq).trim().toLowerCase();
+          if (/^[a-z][a-z0-9_-]*$/.test(k)) {
+            const v = seg.slice(eq + 1).trim();
+            if (k === "timeout") pTimeout = v;
+            else if (k === "retry") pRetry = v;
+            else if (k === "budget") pBudget = v;
+            return;
+          }
+        }
+        seg = "https://" + seg;
+      }
+      let b = normBase(seg);
       // 过滤非法/空段：必须带协议、合法域名（可带数字端口）与可选路径
       if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?(\/|$)/i.test(b) || seen[b]) return;
       seen[b] = 1;
@@ -231,6 +283,10 @@ export default class MaccmsSpider extends Spider {
     this.base = list.length ? list[0] : "";
     this.baseKey = normBase(this.base);
     this.activeBase = this.base;
+    // 站点级请求参数（不影响缓存 tag：同一 baseList 调大 timeout 仍复用缓存）
+    this.timeout = intParam(pTimeout, BASE_TIMEOUT, PARAM_LIMITS.timeout[0], PARAM_LIMITS.timeout[1]);
+    this.retry = intParam(pRetry, BASE_RETRY, PARAM_LIMITS.retry[0], PARAM_LIMITS.retry[1]);
+    this.budget = intParam(pBudget, TOTAL_BUDGET, PARAM_LIMITS.budget[0], PARAM_LIMITS.budget[1]);
     // 单 base 保持原有 tag；多 base 用整条 baseList 生成独立 tag
     this.tag = list.length <= 1 ? strHash(this.baseKey) : strHash(list.join("|"));
   }
@@ -246,24 +302,28 @@ export default class MaccmsSpider extends Spider {
   async fetchJson(params) {
     const list = this.baseList && this.baseList.length ? this.baseList : (this.base ? [this.base] : []);
     if (!list.length) return null;
+    // 实例级配置（init 未设置时回退全局默认）
+    const reqTimeout = Number.isFinite(this.timeout) ? this.timeout : BASE_TIMEOUT;
+    const reqRetry = Number.isFinite(this.retry) ? this.retry : BASE_RETRY;
+    const budget = Number.isFinite(this.budget) ? this.budget : TOTAL_BUDGET;
     // 从上次成功的 base 开始，失败时依次降级到后面的地址
     const start = Math.max(0, list.indexOf(this.activeBase));
     const wantClass = !!(params && params.ac === "list");
     const t0 = Date.now();
     for (let i = 0; i < list.length; i++) {
       // 总预算耗尽：直接放弃后续 base
-      if (Date.now() - t0 >= TOTAL_BUDGET) return null;
+      if (Date.now() - t0 >= budget) return null;
       const base = list[(start + i) % list.length];
       const url = apiUrl(base, params);
       if (!url) continue;
-      const maxAttempts = 1 + BASE_RETRY; // 非超时失败最多重试 BASE_RETRY 次
+      const maxAttempts = 1 + reqRetry; // 非超时失败最多重试 reqRetry 次
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         let emptyData = false;
         let timedOut = false;
         // 剩余预算不足一个请求时不再发起
-        const remain = TOTAL_BUDGET - (Date.now() - t0);
+        const remain = budget - (Date.now() - t0);
         if (remain <= 0) return null;
-        const timeout = Math.min(BASE_TIMEOUT, remain);
+        const timeout = Math.min(reqTimeout, remain);
         try {
           const r = await net.req(url, {headers: {"User-Agent": UA, "Accept": "application/json,*/*"}, timeout});
           // net.req 内部吞掉异常并返回 {error}：据此判定超时（不重试本 base）
@@ -410,6 +470,8 @@ export const __maccmsInternals = {
   BASE_TIMEOUT,
   BASE_RETRY,
   TOTAL_BUDGET,
+  PARAM_LIMITS,
+  intParam,
   isTimeoutError,
   normBase,
   strHash,
