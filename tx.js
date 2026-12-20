@@ -3532,7 +3532,15 @@ export default class TxSpider extends Spider {
     const j = await postJson(SEARCH_API, body, {"User-Agent": UA_SEARCH});
     const d = (j && j.data) || {};
     const nonMain = ["：", "#", "特辑", "“", "剪辑", "片花", "独家", "专访", "纯享", "制作", "幕后", "宣传", "MV", "主题曲", "插曲", "彩蛋", "精彩", "集锦", "盘点", "回顾", "解说", "评测", "反应", "reaction"];
-    const isMain = (t) => t && !t.includes("<em>") && !t.includes("</em>") && !nonMain.some((k) => t.includes(k));
+    const norm = (s) => String(s || "").replace(/<\/?em>/g, "").replace(/&[a-z#0-9]+;/gi, " ").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
+    const kw = norm(key);
+    const isRelevant = (title) => {
+      if (!kw) return true;
+      const nt = norm(title);
+      if (!nt) return false;
+      return nt.indexOf(kw) >= 0 || (nt.length >= 2 && kw.indexOf(nt) >= 0);
+    };
+    const isMain = (t) => t && !nonMain.some((k) => t.includes(k));
     const isQQ = (sites) => !sites || !Array.isArray(sites) || sites.some((s) => s.enName && s.enName.toLowerCase() === "qq");
     const out = [];
     const seen = new Set();
@@ -3540,10 +3548,13 @@ export default class TxSpider extends Spider {
       (arr || []).forEach((it) => {
         const vi = it && it.videoInfo;
         const id = it && it.doc && it.doc.id;
-        if (!id || !vi || !isMain(vi.title) || !isQQ(vi.playSites)) return;
+        const dt = it && it.doc && it.doc.dataType;
+        if (!id || !vi || dt !== 2) return;
+        const title = String(vi.title || "").replace(/<\/?em>/g, "").trim();
+        if (!isMain(title) || !isRelevant(title) || !isQQ(vi.playSites)) return;
         if (seen.has(id)) return;
         seen.add(id);
-        out.push({vod_id: String(id), vod_name: vi.title, vod_pic: vi.imgUrl || "", vod_remarks: vi.secondLine || ""});
+        out.push({vod_id: String(id), vod_name: title, vod_pic: vi.imgUrl || "", vod_remarks: vi.secondLine || ""});
       });
     };
     if (d.normalList) handle(d.normalList.itemList);
