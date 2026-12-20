@@ -2,7 +2,7 @@
   "sites": [
     {
       "key": "极米4k",
-      "name": "🇳4K藤🇳",
+      "name": "🎬极米4K",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/tx.js",
       "searchable": 1,
@@ -11,7 +11,7 @@
     },
     {
       "key": "芒果自家4k1",
-      "name": "🇳4K茫🇳",
+      "name": "🥭芒果4K",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/mgtv.js",
       "searchable": 1,
@@ -19,28 +19,8 @@
       "filterable": 1
     },
     {
-      "key": "wsyzy",
-      "name": "💦无水印资源",
-      "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/maccms.js",
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 0,
-      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://kuaichezy.com/api.php/provide/vod/|https://api.niuniuzy.me/api.php/provide/vod/"
-    },
-    {
-      "key": "bfzy",
-      "name": "💨暴风资源",
-      "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/maccms.js",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0,
-      "ext": "https://apibfzy.com/api.php/provide/vod/|timeout=12000|retry=0"
-    },
-    {
       "key": "金牌影视",
-      "name": "💡金牌｜影视",
+      "name": "🏅金牌影视",
       "type": 3,
       "jar": "https://samuelamg.github.io/dayu-config/lr.jar?v=2",
       "api": "csp_Jpys",
@@ -49,7 +29,17 @@
       "filterable": 1
     },
     {
-      "name": "瓜子",
+      "key": "wsyzy",
+      "name": "💦无水印源",
+      "type": 3,
+      "api": "https://samuelamg.github.io/dayu-config/maccms.js",
+      "searchable": 0,
+      "quickSearch": 0,
+      "filterable": 0,
+      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://kuaichezy.com/api.php/provide/vod/|https://api.niuniuzy.me/api.php/provide/vod/"
+    },
+    {
+      "name": "🍉瓜子影视",
       "key": "Guazi",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/guazi.js",
@@ -59,17 +49,27 @@
       "filterable": 1
     },
     {
-      "key": "热播影视大全",
-      "name": "热门┃APP",
+      "key": "bfzy",
+      "name": "🌪暴风资源",
       "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/site5.js",
-      "ext": "http://v.rbotv.cn",
+      "api": "https://samuelamg.github.io/dayu-config/maccms.js",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": "https://apibfzy.com/api.php/provide/vod/|timeout=12000|retry=0"
+    },
+    {
+      "key": "smys",
+      "name": "🐎神马影视",
+      "type": 3,
+      "api": "https://samuelamg.github.io/dayu-config/smys.js",
+      "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
       "key": "天堂",
-      "name": "天堂｜APP",
+      "name": "👼天堂影视",
       "type": 3,
       "api": "csp_AppDrama",
       "searchable": 1,
@@ -89,17 +89,17 @@
       }
     },
     {
-      "key": "smys",
-      "name": "🎬神马影视",
+      "key": "热播影视大全",
+      "name": "🔥热播影视",
       "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/smys.js",
-      "searchable": 1,
+      "api": "https://samuelamg.github.io/dayu-config/site5.js",
+      "ext": "http://v.rbotv.cn",
       "quickSearch": 1,
       "filterable": 1
     },
     {
       "key": "sdzy4k",
-      "name": "⚡闪电┃资源",
+      "name": "⚡闪电资源",
       "type": 1,
       "api": "https://sdzyapi.com/api.php/provide/vod/?ac=list",
       "searchable": 0,
@@ -108,7 +108,7 @@
     },
     {
       "key": "kczy",
-      "name": "🚗快车资源(备)",
+      "name": "🚗快车资源",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/maccms.js",
       "searchable": 0,
@@ -119,7 +119,7 @@
     },
     {
       "key": "nnzy",
-      "name": "🐮牛牛资源(备)",
+      "name": "🐮牛牛资源",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/maccms.js",
       "searchable": 0,
