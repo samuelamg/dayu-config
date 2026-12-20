@@ -80,11 +80,12 @@
     {
       "key": "wsyzy",
       "name": "💦无水印资源",
-      "type": 1,
-      "api": "https://api.wsyzy.net/api.php/provide/vod",
+      "type": 3,
+      "api": "https://samuelamg.github.io/dayu-config/maccms.js",
       "searchable": 0,
       "quickSearch": 0,
-      "filterable": 0
+      "filterable": 0,
+      "ext": "https://api.wsyzy.net/api.php/provide/vod"
     },
     {
       "key": "bfzy",
@@ -104,39 +105,6 @@
       "searchable": 0,
       "quickSearch": 0,
       "filterable": 0,
-      "hide": 1
-    },
-    {
-      "key": "lvdouyy2",
-      "name": "综合资源",
-      "type": 3,
-      "api": "csp_AppYsV2",
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 1,
-      "ext": "http://123.99.197.41:4242/api.php/app/",
-      "hide": 1
-    },
-    {
-      "key": "lvdoyttta",
-      "name": "🐲4K合集🐲",
-      "type": 3,
-      "api": "csp_AppYsV2",
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 1,
-      "ext": "http://114.66.55.28:4816/api.php/app/",
-      "hide": 1
-    },
-    {
-      "key": "Czsapp",
-      "name": "厂长影视",
-      "type": 3,
-      "api": "csp_Czsapp",
-      "ext": "https://www.czzy66.com/",
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 1,
       "hide": 1
     }
   ],

@@ -1,6 +1,10 @@
-import {Spider, net} from "catvod";
+import {Spider, net, local} from "catvod";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+const CACHE_TTL = 5 * 60 * 1000; // 首页/分类/搜索 5 分钟
+const DETAIL_CACHE_TTL = 30 * 60 * 1000; // 详情 30 分钟
+const CACHE_MAX_KEYS = 200; // 每个 base 缓存索引上限
 
 function normSearchText(s) {
   return String(s || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
@@ -52,16 +56,157 @@ function isMediaUrl(u) {
   return /\.(m3u8|mp4|flv|ts|mkv|webm)(?:$|[?#])/i.test(String(u || ""));
 }
 
+// 规范化 base：去掉前后空白与末尾斜杠，保证同一站点/域名得到一致标识
+function normBase(base) {
+  return String(base || "").trim().replace(/\/+$/, "");
+}
+
+function strHash(s) {
+  let h = 5381;
+  const str = String(s || "");
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  }
+  return h.toString(36);
+}
+
+function cacheGet(key, ttl) {
+  try {
+    if (typeof local === "undefined" || !local || typeof local.get !== "function") return null;
+    const raw = local.get(key);
+    if (raw == null) return null;
+    const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!obj || typeof obj !== "object") return null;
+    if (typeof obj.t !== "number" || !Object.prototype.hasOwnProperty.call(obj, "d")) return null;
+    const maxAge = typeof ttl === "number" && ttl > 0 ? ttl : (typeof obj.ttl === "number" && obj.ttl > 0 ? obj.ttl : CACHE_TTL);
+    const age = Date.now() - obj.t;
+    if (!(age >= 0 && age <= maxAge)) return null;
+    return obj.d;
+  } catch (e) {
+    return null;
+  }
+}
+
+function cacheRemoveKey(key) {
+  try {
+    if (typeof key !== "string" || key.indexOf("mc_") !== 0) return;
+    if (typeof local === "undefined" || !local) return;
+    if (typeof local.delete === "function") {
+      local.delete(key);
+    } else if (typeof local.set === "function") {
+      local.set(key, "");
+    }
+  } catch (e) {
+    // 删除异常忽略
+  }
+}
+
+function cacheCleanupIndex(idxKey, idx, now) {
+  try {
+    const keys = Object.keys(idx);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (k === idxKey || k.indexOf("mc_") !== 0) {
+        delete idx[k];
+        continue;
+      }
+      const meta = idx[k];
+      const t = meta && Number(meta.t);
+      const ttl = meta && Number(meta.ttl);
+      if (!isFinite(t) || !isFinite(ttl) || ttl <= 0) {
+        delete idx[k];
+        cacheRemoveKey(k);
+        continue;
+      }
+      if (now - t > ttl) {
+        cacheRemoveKey(k);
+        delete idx[k];
+      }
+    }
+    const remain = Object.keys(idx);
+    if (remain.length > CACHE_MAX_KEYS) {
+      remain.sort((a, b) => {
+        const ta = Number(idx[a] && idx[a].t) || 0;
+        const tb = Number(idx[b] && idx[b].t) || 0;
+        return (ta - tb) || (a < b ? -1 : (a > b ? 1 : 0));
+      });
+      const extra = remain.length - CACHE_MAX_KEYS;
+      for (let i = 0; i < extra; i++) {
+        const k = remain[i];
+        delete idx[k];
+        cacheRemoveKey(k);
+      }
+    }
+  } catch (e) {
+    // 清理异常忽略
+  }
+}
+
+function cacheSet(key, data, ttl, idxKey) {
+  try {
+    if (typeof local === "undefined" || !local || typeof local.set !== "function") return;
+    if (typeof key !== "string" || key.indexOf("mc_") !== 0) return;
+    const now = Date.now();
+    const life = typeof ttl === "number" && ttl > 0 ? ttl : CACHE_TTL;
+    local.set(key, JSON.stringify({t: now, d: data, ttl: life}));
+    if (typeof idxKey !== "string" || idxKey.indexOf("mc_") !== 0) return;
+    let idx = null;
+    try {
+      const rawIdx = local.get(idxKey);
+      if (rawIdx != null && rawIdx !== "") {
+        const parsed = typeof rawIdx === "string" ? JSON.parse(rawIdx) : rawIdx;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) idx = parsed;
+      }
+    } catch (e) {
+      idx = null;
+    }
+    if (!idx) idx = {};
+    idx[key] = {t: now, ttl: life};
+    cacheCleanupIndex(idxKey, idx, now);
+    try {
+      local.set(idxKey, JSON.stringify(idx));
+    } catch (e) {
+      // 索引写入异常忽略
+    }
+  } catch (e) {
+    // 缓存异常忽略
+  }
+}
+
+// 排序后的 extend 查询串，用于分类缓存 key 区分不同筛选
+function sortedExtendKey(extend) {
+  if (!extend || typeof extend !== "object") return "";
+  const parts = [];
+  ["area", "year", "class", "sort"].forEach((k) => {
+    if (extend[k] !== undefined && extend[k] !== null && String(extend[k]).trim() !== "") {
+      parts.push(k + "=" + String(extend[k]).trim());
+    }
+  });
+  return parts.join("&");
+}
+
 export default class MaccmsSpider extends Spider {
   constructor() {
     super();
     this.base = "";
+    this.baseKey = "";
+    this.tag = "";
   }
 
   init(ext) {
     if (typeof ext === "string") this.base = ext.trim();
     else if (ext && typeof ext === "object") this.base = String(ext.base || ext.api || ext.ext || "").trim();
     if (this.base && !/^https?:\/\//i.test(this.base)) this.base = "https://" + this.base;
+    this.baseKey = normBase(this.base);
+    this.tag = strHash(this.baseKey);
+  }
+
+  _cacheKey(kind) {
+    return "mc_" + this.tag + "_" + kind;
+  }
+
+  _cacheIndexKey() {
+    return "mc_idx_" + this.tag;
   }
 
   async fetchJson(params) {
@@ -80,6 +225,9 @@ export default class MaccmsSpider extends Spider {
   }
 
   async homeContent(filter) {
+    const key = this._cacheKey("home");
+    const cached = cacheGet(key, CACHE_TTL);
+    if (cached && Array.isArray(cached.class) && cached.class.length) return cached;
     const j = await this.fetchJson({ac: "list"});
     const classes = [];
     const seen = {};
@@ -90,21 +238,32 @@ export default class MaccmsSpider extends Spider {
       seen[id] = 1;
       classes.push({type_id: id, type_name: String(c.type_name || "")});
     });
-    return {class: classes, filters: {}};
+    const out = {class: classes, filters: {}};
+    if (classes.length) cacheSet(key, out, CACHE_TTL, this._cacheIndexKey());
+    return out;
   }
 
   async homeVideoContent() {
+    const key = this._cacheKey("homevid");
+    const cached = cacheGet(key, CACHE_TTL);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const j = await this.fetchJson({ac: "detail", pg: 1});
     let list = mapList(j);
     if (!list.length) {
       const j2 = await this.fetchJson({ac: "list"});
       list = mapList(j2);
     }
-    return {list: list.slice(0, 60)};
+    const out = {list: list.slice(0, 60)};
+    if (out.list.length) cacheSet(key, out, CACHE_TTL, this._cacheIndexKey());
+    return out;
   }
 
   async categoryContent(tid, pg, filter, extend) {
     const page = parseInt(pg || "1", 10) || 1;
+    const ek = sortedExtendKey(extend);
+    const key = this._cacheKey("cat_" + String(tid || "") + "_" + page + "_" + (ek || "all"));
+    const cached = cacheGet(key, CACHE_TTL);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const params = {ac: "detail", t: String(tid || ""), pg: page};
     if (extend && typeof extend === "object") {
       ["area", "year", "class", "sort"].forEach((k) => {
@@ -115,31 +274,43 @@ export default class MaccmsSpider extends Spider {
     const list = mapList(j);
     const total = Number(j && j.total) || list.length;
     const limit = Number(j && j.limit) || list.length || 20;
-    return {
+    const out = {
       page: Number(j && j.page) || page,
       pagecount: Math.max(1, Number(j && j.pagecount) || Math.ceil(total / limit)),
       limit,
       total,
       list,
     };
+    if (list.length) cacheSet(key, out, CACHE_TTL, this._cacheIndexKey());
+    return out;
   }
 
   async searchContent(key, quick, pg) {
     const keyword = String(key || "").trim();
     const page = parseInt(pg || "1", 10) || 1;
     if (!keyword) return {list: [], page};
+    const ck = this._cacheKey("search_" + keyword + "_" + page);
+    const cached = cacheGet(ck, CACHE_TTL);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const j = await this.fetchJson({ac: "detail", wd: keyword, pg: page});
     const list = mapList(j).filter((x) => titleMatchesKeyword(x.vod_name, keyword));
-    return {list, page, pagecount: 1, limit: list.length || 20, total: list.length};
+    const out = {list, page, pagecount: 1, limit: list.length || 20, total: list.length};
+    if (list.length) cacheSet(ck, out, CACHE_TTL, this._cacheIndexKey());
+    return out;
   }
 
   async detailContent(ids) {
     const id = String((ids && ids[0]) || "").trim();
     if (!id) return {list: []};
+    const key = this._cacheKey("detail_" + id);
+    const cached = cacheGet(key, DETAIL_CACHE_TTL);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const j = await this.fetchJson({ac: "detail", ids: id});
     const list = mapList(j);
     if (!list.length) return {list: []};
-    return {list: [list[0]]};
+    const out = {list: [list[0]]};
+    cacheSet(key, out, DETAIL_CACHE_TTL, this._cacheIndexKey());
+    return out;
   }
 
   async playerContent(flag, id) {
@@ -149,3 +320,16 @@ export default class MaccmsSpider extends Spider {
     return {parse: 1, url, header: {"User-Agent": UA}};
   }
 }
+
+export const __maccmsInternals = {
+  CACHE_TTL,
+  DETAIL_CACHE_TTL,
+  CACHE_MAX_KEYS,
+  normBase,
+  strHash,
+  sortedExtendKey,
+  cacheGet,
+  cacheSet,
+  cacheRemoveKey,
+  cacheCleanupIndex,
+};
