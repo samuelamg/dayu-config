@@ -78,6 +78,24 @@
       "filterable": 1
     },
     {
+      "key": "wsyzy",
+      "name": "💦无水印资源",
+      "type": 1,
+      "api": "https://api.wsyzy.net/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    },
+    {
+      "key": "bfzy",
+      "name": "💨暴风资源",
+      "type": 1,
+      "api": "https://apibfzy.com/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    },
+    {
       "key": "sdzy4k",
       "name": "⚡闪电┃资源",
       "type": 1,
