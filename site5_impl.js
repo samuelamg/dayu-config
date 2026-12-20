@@ -8,7 +8,12 @@ const RB_TTL=300000,RB_CLASS_TTL=600000;
 function rbHash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(36)}
 function rbKey(kind,id){return "rb_"+kind+"_"+rbHash(String(t))+"_"+(id||"")}
 function rbGet(k,ttl){try{if(typeof local==="undefined")return null;const raw=local.get(k);if(!raw)return null;const v=typeof raw==="string"?JSON.parse(raw):raw;if(!v||typeof v.t!=="number"||!v.d)return null;const age=Date.now()-v.t;if(!(age>=0&&age<=ttl))return null;return v.d}catch(e){return null}}
-function rbSet(k,d){try{if(typeof local!=="undefined")local.set(k,JSON.stringify({t:Date.now(),d:d}))}catch(e){}}
+// rbSet 增加可选 ttl（默认 RB_TTL），把 ttl 写入缓存值 {t, ttl, d}；rbGet 仍以调用方传入 ttl 判断，兼容旧格式（无 ttl 字段）
+function rbSet(k,d,ttl){try{if(typeof local==="undefined")return;const ttlv=ttl===undefined?RB_TTL:ttl;local.set(k,JSON.stringify({t:Date.now(),ttl:ttlv,d:d}));rbPruneCache(k,ttlv)}catch(e){}}
+// 缓存索引：记录每个缓存 key 的 {t, ttl}，清理过期条目并限制数量（默认上限 200），读写异常忽略
+function rbCacheIdxKey(){return "rb_cache_idx_"+rbHash(String(t))}
+function rbReadCacheIdx(){try{const raw=local.get(rbCacheIdxKey());if(!raw)return {};const o=typeof raw==="string"?JSON.parse(raw):raw;if(!o||typeof o!=="object"||Array.isArray(o))return {};const out={};for(const k in o){const e=o[k];if(e&&typeof e==="object"&&typeof e.t==="number"&&typeof e.ttl==="number"&&e.ttl>=0)out[k]={t:e.t,ttl:e.ttl}}return out}catch(e){return {}}}
+function rbPruneCache(key,ttl){try{if(typeof local==="undefined")return;const now=Date.now();const idx=rbReadCacheIdx();if(key&&ttl!==undefined)idx[key]={t:now,ttl:ttl};const fresh={};for(const k in idx){const e=idx[k];if(!e)continue;const age=now-e.t;if(age>e.ttl){try{local.delete(k)}catch(e){} }else{fresh[k]=e}}const keys=Object.keys(fresh);const limit=200;if(keys.length>limit){keys.sort((a,b)=>fresh[a].t-fresh[b].t);keys.slice(0,keys.length-limit).forEach((k)=>{delete fresh[k];try{local.delete(k)}catch(e){}})}try{local.set(rbCacheIdxKey(),JSON.stringify(fresh))}catch(e){}}catch(e){}}
 function rbSign(t={}){const e=Math.floor(Date.now()/1e3).toString();return{...t,sign:md5X("7gp0bnd2sr85ydii2j32pcypscoc4w6c7g5spl"+e),timestamp:e}}
 function rbVodList(list){const out=[];for(const o of list)try{"首页轮播"!==o.vod_name&&out.push({vod_id:o.vod_id.toString(),vod_name:o.vod_name,vod_pic:o.vod_pic||o.vod_pic_thumb,vod_remarks:o.vod_remarks,type_name:o.type_name,vod_year:o.vod_year})}catch(e){}return out}
 
@@ -70,7 +75,7 @@ async function home(r){
     if(gs.length)filters[tid]=gs;
   }
   const _out={class:classes,filters};
-  if(classes.length)rbSet(_k,_out);
+  if(classes.length)rbSet(_k,_out,RB_CLASS_TTL);
   return JSON.stringify(_out);
 }
 

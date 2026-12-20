@@ -3327,6 +3327,51 @@ function txPruneDetailCache(key) {
   } catch (e) {}
 }
 
+// 分类缓存索引：限制分类 key 数量并清理过期条目（TTL 与列表缓存一致），读写异常忽略
+const TX_CAT_IDX_KEY = "tx_cat_idx";
+const TX_CAT_CACHE_INDEX_LIMIT = 200;
+
+function txReadCatIdx() {
+  try {
+    const raw = local.get(TX_CAT_IDX_KEY);
+    if (!raw) return {};
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    const out = {};
+    Object.keys(o).forEach((k) => {
+      if (typeof o[k] === "number" && isFinite(o[k])) out[k] = o[k];
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function txPruneCatCache(key) {
+  try {
+    const now = Date.now();
+    const idx = txReadCatIdx();
+    if (key) idx[key] = now;
+    const fresh = {};
+    Object.keys(idx).forEach((k) => {
+      if (now - idx[k] > LIST_CACHE_TTL) {
+        try { local.delete(k); } catch (e) {}
+      } else {
+        fresh[k] = idx[k];
+      }
+    });
+    const keys = Object.keys(fresh);
+    if (keys.length > TX_CAT_CACHE_INDEX_LIMIT) {
+      keys.sort((a, b) => fresh[a] - fresh[b]);
+      keys.slice(0, keys.length - TX_CAT_CACHE_INDEX_LIMIT).forEach((k) => {
+        delete fresh[k];
+        try { local.delete(k); } catch (e) {}
+      });
+    }
+    try { local.set(TX_CAT_IDX_KEY, JSON.stringify(fresh)); } catch (e) {}
+  } catch (e) {}
+}
+
 function txCatCacheKey(tid, pg, filterParams) {
   const safeTid = String(tid).replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 32);
   return "tx_cat_" + safeTid + "_" + pg + "_" + txStrHash(String(tid) + "|" + pg + "|" + String(filterParams));
@@ -3378,7 +3423,7 @@ export default class TxSpider extends Spider {
       try { local.set(pageContextKey(tid, fp), JSON.stringify(j.data.next_page_context)); } catch (e) {}
     }
     const out = {page: p, pagecount: list.length ? p + 1 : p, limit: 20, total: list.length, list};
-    if (list.length) txCacheSet(ck, out);
+    if (list.length) { txCacheSet(ck, out); txPruneCatCache(ck); }
     return out;
   }
 

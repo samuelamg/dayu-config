@@ -1212,6 +1212,9 @@ async function resolveHotPlay(id) {
 const LIST_CACHE_TTL = 300000;
 const MGTV_HOME_CACHE_KEY = "mgtv_home_v1";
 
+// mgtv_titles 剧集 URL→片名映射上限：超出按 Object.keys 顺序淘汰最旧条目（读取方逻辑不变）
+const MGTV_TITLES_LIMIT = 3000;
+
 function mgtvStrHash(s) {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
@@ -1280,6 +1283,51 @@ function mgtvPruneDetailCache(key) {
       });
     }
     try { local.set(MGTV_DETAIL_IDX_KEY, JSON.stringify(fresh)); } catch (e) {}
+  } catch (e) {}
+}
+
+// 分类缓存索引：限制分类 key 数量并清理过期条目（TTL 与列表缓存一致），读写异常忽略
+const MGTV_CAT_IDX_KEY = "mgtv_cat_idx";
+const MGTV_CAT_CACHE_INDEX_LIMIT = 200;
+
+function mgtvReadCatIdx() {
+  try {
+    const raw = local.get(MGTV_CAT_IDX_KEY);
+    if (!raw) return {};
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    const out = {};
+    Object.keys(o).forEach((k) => {
+      if (typeof o[k] === "number" && isFinite(o[k])) out[k] = o[k];
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function mgtvPruneCatCache(key) {
+  try {
+    const now = Date.now();
+    const idx = mgtvReadCatIdx();
+    if (key) idx[key] = now;
+    const fresh = {};
+    Object.keys(idx).forEach((k) => {
+      if (now - idx[k] > LIST_CACHE_TTL) {
+        try { local.delete(k); } catch (e) {}
+      } else {
+        fresh[k] = idx[k];
+      }
+    });
+    const keys = Object.keys(fresh);
+    if (keys.length > MGTV_CAT_CACHE_INDEX_LIMIT) {
+      keys.sort((a, b) => fresh[a] - fresh[b]);
+      keys.slice(0, keys.length - MGTV_CAT_CACHE_INDEX_LIMIT).forEach((k) => {
+        delete fresh[k];
+        try { local.delete(k); } catch (e) {}
+      });
+    }
+    try { local.set(MGTV_CAT_IDX_KEY, JSON.stringify(fresh)); } catch (e) {}
   } catch (e) {}
 }
 
@@ -1353,7 +1401,7 @@ export default class MgtvSpider extends Spider {
     }));
     const total = (j && j.data && j.data.totalHits) ? Number(j.data.totalHits) : list.length;
     const out = {page: pn, pagecount: Math.max(1, Math.ceil(total / 80)), limit: 80, total, list};
-    if (list.length) mgtvCacheSet(ck, out);
+    if (list.length) { mgtvCacheSet(ck, out); mgtvPruneCatCache(ck); }
     return out;
   }
 
@@ -1498,9 +1546,16 @@ export default class MgtvSpider extends Spider {
           const i = line.indexOf("$");
           if (i > 0) {
             const u = line.slice(i + 1).split("?")[0];
+            // 先 delete 再赋值：使最近访问的条目排到对象末尾，作为“最新”
+            delete map[u];
             map[u] = vod.vod_name || "";
           }
         });
+        // 超过上限时按 Object.keys 顺序从最旧开始删除，直到不超过上限
+        const keys = Object.keys(map);
+        if (keys.length > MGTV_TITLES_LIMIT) {
+          keys.slice(0, keys.length - MGTV_TITLES_LIMIT).forEach((k) => { delete map[k]; });
+        }
         local.set("mgtv_titles", map);
       } catch (e) {}
       out = {list: [vod]};
