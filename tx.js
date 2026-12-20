@@ -1,4 +1,4 @@
-import {Spider, net, joinUrl, local} from "catvod";
+import {Spider, net, joinUrl, local, md5X} from "catvod";
 import "./lib/js/crypto-js.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
@@ -2941,12 +2941,19 @@ function decodeParseUrl(raw, pageUrl) {
 const PARSE_CACHE_TTL = 180000;
 const PARSE_CACHE_PREFIX = "tx_parse_";
 const PARSE_TIMEOUT = 4500;
-const PARSE_TOTAL_BUDGET = 8000;
+// 8s -> 10s：新增第三方解析/热门源标题兜底后整体仍受总预算约束（最坏约 10s，远低于 FongMi 30s 任务上限）
+const PARSE_TOTAL_BUDGET = 10000;
+const PARSE_API_BUDGET = 5200;
 const PARSE_ATTEMPTS = 2;
 // 预留给腾讯官方 getinfo 免费直出兜底（仅免费内容返回完整时长；VIP/试看严格拒绝）
-const OFFICIAL_RESERVE = 1800;
+const OFFICIAL_RESERVE = 1500;
 const OFFICIAL_TIMEOUT = 2500;
+const HOT_FALLBACK_BUDGET = 5500;
+const MACCMS_FALLBACK_BUDGET = 3000;
 const TENCENT_GETINFO = "https://vv.video.qq.com/getinfo?platform=101001&charge=0&otype=json&defn=shd&defnpayver=1&vids=";
+const TX_MOBILE_UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+const HOT_BASE = "http://v.rbotv.cn";
+const HOT_UA = "okhttp-okgo/jeasonlzy";
 
 function readParseCache(pageUrl) {
   try {
@@ -3026,18 +3033,179 @@ async function resolveTencentFree(pageUrl, deadline) {
   return {url: u, header: {"User-Agent": UA, "Referer": "https://v.qq.com/"}};
 }
 
+// 轻量校验候选直链可播放：GET/206 取前 256 字节，m3u8 必须含 #EXTM3U，mp4 等需非空内容
+async function probeDirectMedia(url, timeout, ua) {
+  try {
+    const isM3u8 = /\.m3u8(?:$|[?#])/i.test(url);
+    const headers = {"User-Agent": ua || "okhttp/4.12.0"};
+    if (!isM3u8) headers.Range = "bytes=0-255";
+    const r = await net.req(url, {headers, timeout: Math.max(250, timeout)});
+    if (!r || r.error || (Number(r.code) !== 200 && Number(r.code) !== 206)) return false;
+    const c = String(r.content || "");
+    if (!c) return false;
+    if (isM3u8) return c.indexOf("#EXTM3U") >= 0;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// 第三方解析备用（麒麟解析 free.maccms.xyz）：匿名页面取 apiToken -> resolve.php 返回 JSON url -> 探测 m3u8
+// 实测电影/电视剧/动漫可拿到完整正片 m3u8（与腾讯总时长一致），少儿/综艺部分返回 404，故作为备用而非主源
+async function resolveMaccms(pageUrl, deadline) {
+  const remain0 = deadline - Date.now();
+  if (remain0 < 400) return null;
+  const page = "https://free.maccms.xyz/?url=" + encodeURIComponent(pageUrl);
+  const headers = {"User-Agent": TX_MOBILE_UA, "Referer": "https://free.maccms.xyz/"};
+  let html = "";
+  try {
+    html = await getText(page, headers, Math.max(300, Math.min(2200, remain0)));
+  } catch (e) { html = ""; }
+  if (!html) return null;
+  const m = html.match(/"?apiToken"?\s*:\s*"([^"]+)"/);
+  if (!m || !m[1]) return null;
+  const remain1 = deadline - Date.now();
+  if (remain1 < 250) return null;
+  let txt = "";
+  try {
+    txt = await getText("https://free.maccms.xyz/api/resolve.php?token=" + encodeURIComponent(m[1]), {"User-Agent": TX_MOBILE_UA, "Referer": page}, Math.max(300, Math.min(2400, remain1)));
+  } catch (e) { txt = ""; }
+  if (!txt) return null;
+  let j = null;
+  try { j = JSON.parse(txt); } catch (e) { j = null; }
+  if (!j || Number(j.code) !== 200 || typeof j.url !== "string") return null;
+  const u = j.url.trim();
+  if (!isPlayableUrl(u, pageUrl)) return null;
+  const remain2 = deadline - Date.now();
+  if (remain2 < 250) return null;
+  if (!(await probeDirectMedia(u, Math.min(2000, remain2), TX_MOBILE_UA))) return null;
+  return {url: u, header: {"User-Agent": TX_MOBILE_UA}};
+}
+
+// 并发探测多个候选直链，返回最先可播放的一个（单个失败不阻塞其他候选）
+function probeFirstMedia(candidates, timeout, ua) {
+  return new Promise((resolve) => {
+    if (!candidates || !candidates.length) { resolve(""); return; }
+    let done = false, pending = candidates.length;
+    candidates.forEach((u) => {
+      probeDirectMedia(u, timeout, ua).then((ok) => {
+        if (done) return;
+        if (ok) { done = true; resolve(u); return; }
+        pending--;
+        if (pending <= 0) { done = true; resolve(""); }
+      }).catch(() => {
+        if (done) return;
+        pending--;
+        if (pending <= 0) { done = true; resolve(""); }
+      });
+    });
+  });
+}
+
+function txNormTitle(t) {
+  return String(t || "").replace(/[\s\-_：:·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
+}
+
+async function hotPostForm(path, data, timeout) {
+  try {
+    const ts = Math.floor(Date.now() / 1000).toString();
+    const body = Object.assign({}, data, {sign: md5X("7gp0bnd2sr85ydii2j32pcypscoc4w6c7g5spl" + ts), timestamp: ts});
+    const r = await net.req(HOT_BASE + path, {
+      method: "post",
+      data: body,
+      postType: "form",
+      headers: {"User-Agent": HOT_UA, "Connection": "Keep-Alive", "Accept-Language": "zh-CN,zh;q=0.8"},
+      timeout: Math.max(250, timeout),
+    });
+    if (!r || r.error || Number(r.code) < 200 || Number(r.code) >= 300) return null;
+    return JSON.parse(r.content || "");
+  } catch (e) {
+    return null;
+  }
+}
+
+// 热门源(热播 v.rbotv.cn)按影片标题/集数兜底：float_vinfo2 取剧名与集序号 -> 搜索 -> 详情线路 ->
+// 取匹配集数的直链（排除加密 NBY 串与非媒体地址）-> 并发探测最快可用的一个
+async function resolveHotFallback(pageUrl, deadline) {
+  const m = String(pageUrl || "").match(/\/x\/cover\/([a-zA-Z0-9]+)\/([a-zA-Z0-9]+)\.html/i);
+  if (!m) return null;
+  const cid = m[1], vid = m[2];
+  if (deadline - Date.now() < 500) return null;
+  let infoText = "";
+  try {
+    infoText = await getText("https://node.video.qq.com/x/api/float_vinfo2?cid=" + encodeURIComponent(cid), {"User-Agent": UA}, Math.max(300, Math.min(2200, deadline - Date.now())));
+  } catch (e) { infoText = ""; }
+  if (!infoText) return null;
+  let info = null;
+  try { info = JSON.parse(infoText); } catch (e) { info = null; }
+  if (!info || !info.c) return null;
+  const show = String(info.c.title || "").trim();
+  if (!show) return null;
+  const vids = Array.isArray(info.c.video_ids) ? info.c.video_ids : [];
+  const multi = vids.length > 1;
+  const ep = multi ? vids.indexOf(vid) + 1 : 0;
+  if (multi && ep <= 0) return null;
+  if (deadline - Date.now() < 350) return null;
+  const s = await hotPostForm("/v3/home/search", {keyword: show}, Math.min(1500, deadline - Date.now()));
+  const list = (s && s.data && Array.isArray(s.data.list)) ? s.data.list.filter((x) => x && x.vod_id && x.vod_name) : [];
+  if (!list.length) return null;
+  const nt = txNormTitle(show);
+  const score = (it) => {
+    const n = txNormTitle(it.vod_name);
+    if (n === nt) return 0;
+    if (nt && n && (n.indexOf(nt) >= 0 || nt.indexOf(n) >= 0)) return 1;
+    return 2;
+  };
+  const ordered = list.slice().sort((a, b) => score(a) - score(b)).slice(0, 3);
+  const urls = [];
+  const seen = {};
+  let itemsTried = 0;
+  for (const item of ordered) {
+    if (score(item) > 1) continue;
+    if (itemsTried >= 2) break;
+    if (deadline - Date.now() < 500) break;
+    itemsTried++;
+    const d = await hotPostForm("/v3/home/vod_details", {vod_id: String(item.vod_id)}, Math.min(1200, deadline - Date.now()));
+    const rows = (d && d.data && Array.isArray(d.data.vod_play_list)) ? d.data.vod_play_list : [];
+    for (const row of rows) {
+      const us = (row && Array.isArray(row.urls)) ? row.urls : [];
+      for (const u of us) {
+        const raw = (u && typeof u.url === "string") ? u.url.trim() : "";
+        if (!/^https?:\/\//i.test(raw)) continue;
+        if (!/\.(m3u8|mp4|flv|ts|m4v)(?:$|[?#])/i.test(raw)) continue;
+        if (multi && Number(String(u.name || "").replace(/[^\d]/g, "")) !== ep) continue;
+        if (seen[raw]) continue;
+        seen[raw] = 1;
+        urls.push(raw);
+      }
+    }
+  }
+  if (!urls.length) return null;
+  const remain = deadline - Date.now();
+  if (remain < 300) return null;
+  const hit = await probeFirstMedia(urls.slice(0, 8), Math.max(300, Math.min(4000, remain)), "okhttp/4.12.0");
+  if (hit) return {url: hit, header: {"User-Agent": "okhttp/4.12.0"}};
+  return null;
+}
+
 async function resolveParse(pageUrl) {
   const cached = readParseCache(pageUrl);
   if (cached) return cached;
-  // 实测 parsesId=4 仍为主解析源（腾讯页约 0.4~3.5s，但偶发 6s+ 后返回“解析失败”）；
-  // parsesId=3 为配置内备用（多数快速失败）；均失败/超时后走腾讯官方 getinfo 免费直出兜底
-  // （仅 4K短剧等免费内容有效，VIP 内容只返回试看会被拒绝），总预算 8s
+  // 解析优先级：
+  // 1) 雨鹿 parsesId=4 主解析（偶发返回 baidu.com/失败，保留重试）
+  // 2) 雨鹿 parsesId=3 配置内备用
+  // 3) 腾讯官方 getinfo 免费直出（免费内容最快；VIP/试看拒绝）
+  // 4) 热门源 v.rbotv.cn 按剧名+集数兜底（直链 m3u8，并发探测可用性）
+  // 5) 麒麟解析 free.maccms.xyz JSON 解析兜底（电影/剧集/动漫实测可出完整 m3u8）
+  // 全部失败返回 null -> playerContent 回退 parse:1 页面；总预算 10s，成功写 3 分钟缓存，失败不缓存
+  const start = Date.now();
+  const deadline = start + PARSE_TOTAL_BUDGET;
+  const parseDeadline = Math.min(deadline, start + PARSE_API_BUDGET);
+  const fallbackEnd = deadline - OFFICIAL_RESERVE;
   const apis = [
     "http://103.236.55.163:6565/api/index?parsesId=4&appid=10000&videoUrl=",
     "http://103.236.55.163:6565/api/index?parsesId=3&appid=10000&videoUrl=",
   ];
-  const deadline = Date.now() + PARSE_TOTAL_BUDGET;
-  const parseDeadline = deadline - OFFICIAL_RESERVE;
   for (const base of apis) {
     for (let attempt = 0; attempt < PARSE_ATTEMPTS; attempt++) {
       const remain = parseDeadline - Date.now();
@@ -3049,13 +3217,33 @@ async function resolveParse(pageUrl) {
         writeParseCache(pageUrl, r);
         return r;
       }
-      // 本次已耗时较长：不再重试同一接口，留时间给备用接口/官方兜底
+      // 本次已耗时较长：不再重试同一接口，留时间给备用接口/兜底
       if (Date.now() - started > 2000) break;
     }
     if (parseDeadline - Date.now() < 300) break;
   }
+  // 官方免费直出：限制在短预算内，避免 getinfo/探测卡住挤占后续兜底
   if (deadline - Date.now() >= 300) {
-    const r = await resolveTencentFree(pageUrl, deadline);
+    const officialDeadline = Math.min(deadline, Date.now() + OFFICIAL_TIMEOUT + 300);
+    const r = await resolveTencentFree(pageUrl, officialDeadline);
+    if (r) {
+      writeParseCache(pageUrl, r);
+      return r;
+    }
+  }
+  // 热门源标题兜底（覆盖剧集/电影/少儿/综艺等，实测直链可播）
+  if (fallbackEnd - Date.now() >= 500) {
+    const hotDeadline = Math.min(fallbackEnd, Date.now() + HOT_FALLBACK_BUDGET);
+    const r = await resolveHotFallback(pageUrl, hotDeadline);
+    if (r) {
+      writeParseCache(pageUrl, r);
+      return r;
+    }
+  }
+  // 第三方 JSON 解析备用
+  if (fallbackEnd - Date.now() >= 500) {
+    const macDeadline = Math.min(fallbackEnd, Date.now() + MACCMS_FALLBACK_BUDGET);
+    const r = await resolveMaccms(pageUrl, macDeadline);
     if (r) {
       writeParseCache(pageUrl, r);
       return r;
