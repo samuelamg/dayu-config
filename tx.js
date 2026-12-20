@@ -3252,8 +3252,9 @@ async function resolveParse(pageUrl) {
   return null;
 }
 
-// 首页/分类短时缓存（TTL 5 分钟）：只缓存成功且非空结果；读写异常忽略不影响原逻辑
+// 首页 10 分钟、分类/详情 5 分钟缓存：只缓存成功且非空结果；读写异常忽略不影响原逻辑
 const LIST_CACHE_TTL = 300000;
+const HOME_CACHE_TTL = 600000;
 const TX_HOME_CACHE_KEY = "tx_home_v1";
 
 function txStrHash(s) {
@@ -3262,14 +3263,15 @@ function txStrHash(s) {
   return h.toString(36);
 }
 
-function txCacheGet(key) {
+function txCacheGet(key, ttl) {
   try {
     const raw = local.get(key);
     if (!raw) return null;
     const o = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (!o || typeof o.t !== "number" || !o.d || typeof o.d !== "object") return null;
     const age = Date.now() - o.t;
-    if (!(age >= 0 && age <= LIST_CACHE_TTL)) return null;
+    const maxAge = typeof ttl === "number" && ttl > 0 ? ttl : LIST_CACHE_TTL;
+    if (!(age >= 0 && age <= maxAge)) return null;
     return o.d;
   } catch (e) {
     return null;
@@ -3390,7 +3392,7 @@ export default class TxSpider extends Spider {
   }
 
   async homeVideoContent() {
-    const cached = txCacheGet(TX_HOME_CACHE_KEY);
+    const cached = txCacheGet(TX_HOME_CACHE_KEY, HOME_CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const all = [];
     const cats = ["100173", "100113", "100119"];
@@ -3456,9 +3458,17 @@ export default class TxSpider extends Spider {
         url: "https://v.qq.com/x/cover/" + cid + "/" + vid + ".html",
       });
     } else if (vids.length > 1) {
-      for (let i = 0; i < vids.length; i += 30) {
-        const chunk = vids.slice(i, i + 30);
-        const o = parseQZ(await getText("https://union.video.qq.com/fcgi-bin/data?otype=json&tid=1804&appid=20001238&appkey=6c03bbe9658448a4&union_platform=1&idlist=" + encodeURIComponent(chunk.join(","))));
+      const chunks = [];
+      for (let i = 0; i < vids.length; i += 30) chunks.push(vids.slice(i, i + 30));
+      const resultsList = await Promise.all(chunks.map(async (chunk) => {
+        try {
+          const txt = await getText("https://union.video.qq.com/fcgi-bin/data?otype=json&tid=1804&appid=20001238&appkey=6c03bbe9658448a4&union_platform=1&idlist=" + encodeURIComponent(chunk.join(",")));
+          return parseQZ(txt);
+        } catch (e) {
+          return null;
+        }
+      }));
+      resultsList.forEach((o) => {
         const results = (o && o.results) || [];
         results.forEach((r) => {
           const f = r.fields || {};
@@ -3470,7 +3480,7 @@ export default class TxSpider extends Spider {
             type: f.category_map && f.category_map.length > 1 ? f.category_map[1] : "",
           });
         });
-      }
+      });
     }
     const playFrom = [];
     const playUrl = [];
