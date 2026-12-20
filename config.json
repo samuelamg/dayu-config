@@ -34,7 +34,7 @@
       "api": "csp_AppDrama",
       "searchable": 1,
       "quickSearch": 1,
-      "jar": "https://samuelamg.github.io/dayu-config/tt.jar?v=3",
+      "jar": "https://samuelamg.github.io/dayu-config/tt.jar?v=4",
       "filterable": 1,
       "ext": {
         "appName": "电影天堂",
