@@ -1238,6 +1238,51 @@ function mgtvCacheSet(key, data) {
   } catch (e) {}
 }
 
+// 详情缓存索引：限制详情 key 数量并清理过期条目（TTL 与列表缓存一致），读写异常忽略
+const MGTV_DETAIL_IDX_KEY = "mgtv_detail_idx";
+const MGTV_DETAIL_CACHE_INDEX_LIMIT = 200;
+
+function mgtvReadDetailIdx() {
+  try {
+    const raw = local.get(MGTV_DETAIL_IDX_KEY);
+    if (!raw) return {};
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    const out = {};
+    Object.keys(o).forEach((k) => {
+      if (typeof o[k] === "number" && isFinite(o[k])) out[k] = o[k];
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function mgtvPruneDetailCache(key) {
+  try {
+    const now = Date.now();
+    const idx = mgtvReadDetailIdx();
+    if (key) idx[key] = now;
+    const fresh = {};
+    Object.keys(idx).forEach((k) => {
+      if (now - idx[k] > LIST_CACHE_TTL) {
+        try { local.delete(k); } catch (e) {}
+      } else {
+        fresh[k] = idx[k];
+      }
+    });
+    const keys = Object.keys(fresh);
+    if (keys.length > MGTV_DETAIL_CACHE_INDEX_LIMIT) {
+      keys.sort((a, b) => fresh[a] - fresh[b]);
+      keys.slice(0, keys.length - MGTV_DETAIL_CACHE_INDEX_LIMIT).forEach((k) => {
+        delete fresh[k];
+        try { local.delete(k); } catch (e) {}
+      });
+    }
+    try { local.set(MGTV_DETAIL_IDX_KEY, JSON.stringify(fresh)); } catch (e) {}
+  } catch (e) {}
+}
+
 function mgtvFilterKey(extend) {
   const e = (extend && typeof extend === "object") ? extend : {};
   return Object.keys(e).sort().map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(String(e[k] === undefined || e[k] === null ? "" : e[k]))).join("&");
@@ -1460,9 +1505,12 @@ export default class MgtvSpider extends Spider {
       } catch (e) {}
       out = {list: [vod]};
     }
-    // 只缓存成功且非空的详情（含 hot: 详情）；空结果/接口失败不缓存
+    // 只缓存有播放地址的详情（含 hot: 详情）；空结果/接口失败/无播放地址不缓存
     const v0 = out && out.list && out.list[0];
-    if (v0 && (v0.vod_name || v0.vod_play_url)) mgtvCacheSet(ck, out);
+    if (v0 && typeof v0.vod_play_url === "string" && v0.vod_play_url.trim()) {
+      mgtvCacheSet(ck, out);
+      mgtvPruneDetailCache(ck);
+    }
     return out;
   }
 

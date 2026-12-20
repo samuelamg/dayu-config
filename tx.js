@@ -3282,6 +3282,51 @@ function txCacheSet(key, data) {
   } catch (e) {}
 }
 
+// 详情缓存索引：限制详情 key 数量并清理过期条目（TTL 与列表缓存一致），读写异常忽略
+const TX_DETAIL_IDX_KEY = "tx_detail_idx";
+const DETAIL_CACHE_INDEX_LIMIT = 200;
+
+function txReadDetailIdx() {
+  try {
+    const raw = local.get(TX_DETAIL_IDX_KEY);
+    if (!raw) return {};
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    const out = {};
+    Object.keys(o).forEach((k) => {
+      if (typeof o[k] === "number" && isFinite(o[k])) out[k] = o[k];
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function txPruneDetailCache(key) {
+  try {
+    const now = Date.now();
+    const idx = txReadDetailIdx();
+    if (key) idx[key] = now;
+    const fresh = {};
+    Object.keys(idx).forEach((k) => {
+      if (now - idx[k] > LIST_CACHE_TTL) {
+        try { local.delete(k); } catch (e) {}
+      } else {
+        fresh[k] = idx[k];
+      }
+    });
+    const keys = Object.keys(fresh);
+    if (keys.length > DETAIL_CACHE_INDEX_LIMIT) {
+      keys.sort((a, b) => fresh[a] - fresh[b]);
+      keys.slice(0, keys.length - DETAIL_CACHE_INDEX_LIMIT).forEach((k) => {
+        delete fresh[k];
+        try { local.delete(k); } catch (e) {}
+      });
+    }
+    try { local.set(TX_DETAIL_IDX_KEY, JSON.stringify(fresh)); } catch (e) {}
+  } catch (e) {}
+}
+
 function txCatCacheKey(tid, pg, filterParams) {
   const safeTid = String(tid).replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 32);
   return "tx_cat_" + safeTid + "_" + pg + "_" + txStrHash(String(tid) + "|" + pg + "|" + String(filterParams));
@@ -3405,9 +3450,12 @@ export default class TxSpider extends Spider {
     vod.vod_play_from = playFrom.join("$$$");
     vod.vod_play_url = playUrl.join("$$$");
     const out = {list: [vod]};
-    // 只缓存成功且非空的详情；空结果/接口失败不缓存
+    // 只缓存有播放地址的详情；空结果/接口失败/无播放地址不缓存
     const v0 = out.list[0];
-    if (v0 && (v0.vod_name || v0.vod_play_url)) txCacheSet(ck, out);
+    if (v0 && typeof v0.vod_play_url === "string" && v0.vod_play_url.trim()) {
+      txCacheSet(ck, out);
+      txPruneDetailCache(ck);
+    }
     return out;
   }
 
