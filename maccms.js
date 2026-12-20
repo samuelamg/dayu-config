@@ -6,6 +6,11 @@ const CACHE_TTL = 5 * 60 * 1000; // 首页/分类/搜索 5 分钟
 const DETAIL_CACHE_TTL = 30 * 60 * 1000; // 详情 30 分钟
 const CACHE_MAX_KEYS = 200; // 每个 base 缓存索引上限
 
+// 多 base 降级超时/重试策略：三 base 全挂时避免最坏 72s 卡顿
+const BASE_TIMEOUT = 8000; // 单次请求超时 8s
+const BASE_RETRY = 1; // 非超时失败最多重试 1 次（即每 base 至多 2 次）
+const TOTAL_BUDGET = 20000; // 单次 fetchJson 总耗时预算 20s
+
 function normSearchText(s) {
   return String(s || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
 }
@@ -27,6 +32,17 @@ function apiUrl(base, params) {
     .join("&");
   if (!q) return b;
   return b + (b.indexOf("?") >= 0 ? "&" : "?") + q;
+}
+
+// 判定请求是否超时：错误对象或其 message/code 命中超时关键字
+function isTimeoutError(e) {
+  if (!e) return false;
+  const hay = String(
+    (e && (e.message || e.msg || e.code || e.errno)) ||
+    (e instanceof Error ? e.message : e) ||
+    ""
+  ).toLowerCase();
+  return /timeout|timed\s*out|etimedout|aborted|abort|econnreset/.test(hay);
 }
 
 function mapVod(it) {
@@ -233,14 +249,25 @@ export default class MaccmsSpider extends Spider {
     // 从上次成功的 base 开始，失败时依次降级到后面的地址
     const start = Math.max(0, list.indexOf(this.activeBase));
     const wantClass = !!(params && params.ac === "list");
+    const t0 = Date.now();
     for (let i = 0; i < list.length; i++) {
+      // 总预算耗尽：直接放弃后续 base
+      if (Date.now() - t0 >= TOTAL_BUDGET) return null;
       const base = list[(start + i) % list.length];
       const url = apiUrl(base, params);
       if (!url) continue;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const maxAttempts = 1 + BASE_RETRY; // 非超时失败最多重试 BASE_RETRY 次
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         let emptyData = false;
+        let timedOut = false;
+        // 剩余预算不足一个请求时不再发起
+        const remain = TOTAL_BUDGET - (Date.now() - t0);
+        if (remain <= 0) return null;
+        const timeout = Math.min(BASE_TIMEOUT, remain);
         try {
-          const r = await net.req(url, {headers: {"User-Agent": UA, "Accept": "application/json,*/*"}, timeout: 12000});
+          const r = await net.req(url, {headers: {"User-Agent": UA, "Accept": "application/json,*/*"}, timeout});
+          // net.req 内部吞掉异常并返回 {error}：据此判定超时（不重试本 base）
+          if (r && r.error && isTimeoutError(r.error)) { timedOut = true; break; }
           if (r && !r.error && Number(r.code) >= 200 && Number(r.code) < 300) {
             const text = String(r.content || "").trim();
             if (text && (text[0] === "{" || text[0] === "[")) {
@@ -257,7 +284,11 @@ export default class MaccmsSpider extends Spider {
               }
             }
           }
-        } catch (e) {}
+        } catch (e) {
+          if (isTimeoutError(e)) timedOut = true;
+        }
+        // 超时：不重试本 base，立即切下一个
+        if (timedOut) break;
         if (emptyData) break; // JSON 有效但为空：不再重试本 base，直接降级
       }
     }
@@ -376,6 +407,10 @@ export const __maccmsInternals = {
   CACHE_TTL,
   DETAIL_CACHE_TTL,
   CACHE_MAX_KEYS,
+  BASE_TIMEOUT,
+  BASE_RETRY,
+  TOTAL_BUDGET,
+  isTimeoutError,
   normBase,
   strHash,
   sortedExtendKey,
