@@ -1,7 +1,4 @@
 import {Spider, net, joinUrl, local} from "catvod";
-import "./lib/js/crypto-js.js";
-
-const CJ = globalThis.CryptoJS;
 
 const DEFAULT_BASE = "http://c.smys.top/";
 const DEFAULT_BASE_HOST = "smtv";
@@ -13,6 +10,9 @@ const OS = "30";
 const API_UA = "okhttp/3.10.0";
 const PLAY_UA = "okhttp/3.10.0";
 const CACHE_TTL = 5 * 60 * 1000;
+const DETAIL_CACHE_TTL = 30 * 60 * 1000;
+const FILTER_CACHE_TTL = 24 * 60 * 60 * 1000;
+const CACHE_MAX_KEYS = 200;
 const REQ_TIMEOUT = 12000;
 
 const TYPE_LABEL = {
@@ -107,19 +107,223 @@ function bytesToHex(bytes) {
   return out;
 }
 
+const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64_MAP = (function () {
+  const m = {};
+  for (let i = 0; i < B64_CHARS.length; i++) m[B64_CHARS.charAt(i)] = i;
+  return m;
+})();
+
+function bytesToBase64(bytes) {
+  let out = "";
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < len ? bytes[i + 1] : 0;
+    const b2 = i + 2 < len ? bytes[i + 2] : 0;
+    out += B64_CHARS.charAt(b0 >> 2) + B64_CHARS.charAt(((b0 & 3) << 4) | (b1 >> 4));
+    out += i + 1 < len ? B64_CHARS.charAt(((b1 & 15) << 2) | (b2 >> 6)) : "=";
+    out += i + 2 < len ? B64_CHARS.charAt(b2 & 63) : "=";
+  }
+  return out;
+}
+
 function base64ToBytes(text) {
   let s = String(text == null ? "" : text).replace(/\s+/g, "");
   s = s.replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/=]/g, "");
-  s = s.replace(/=+$/, "");
-  while (s.length % 4 !== 0) s += "=";
-  const wa = CJ.enc.Base64.parse(s);
-  const len = wa.sigBytes;
-  const out = new Uint8Array(len);
-  const words = wa.words;
-  for (let i = 0; i < len; i++) {
-    out[i] = (words[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff;
+  const out = [];
+  let acc = 0;
+  let bits = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if (ch === "=") break;
+    const v = B64_MAP[ch];
+    if (v === undefined) continue;
+    acc = (acc << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((acc >> bits) & 255);
+      acc &= (1 << bits) - 1;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+const MD5_S = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+const MD5_K = [
+  0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+  0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+  0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+  0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+  0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+  0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+  0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+  0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+];
+
+function md5Bytes(bytes) {
+  const len = bytes.length;
+  const withPad = (((len + 8) >> 6) + 1) << 6;
+  const buf = new Uint8Array(withPad);
+  buf.set(bytes);
+  buf[len] = 0x80;
+  const bitLenLo = (len << 3) >>> 0;
+  const bitLenHi = Math.floor(len / 0x20000000) >>> 0;
+  buf[withPad - 8] = bitLenLo & 255;
+  buf[withPad - 7] = (bitLenLo >>> 8) & 255;
+  buf[withPad - 6] = (bitLenLo >>> 16) & 255;
+  buf[withPad - 5] = (bitLenLo >>> 24) & 255;
+  buf[withPad - 4] = bitLenHi & 255;
+  buf[withPad - 3] = (bitLenHi >>> 8) & 255;
+  buf[withPad - 2] = (bitLenHi >>> 16) & 255;
+  buf[withPad - 1] = (bitLenHi >>> 24) & 255;
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  const M = new Uint32Array(16);
+  for (let off = 0; off < withPad; off += 64) {
+    for (let i = 0; i < 16; i++) {
+      const p = off + i * 4;
+      M[i] = (buf[p] | (buf[p + 1] << 8) | (buf[p + 2] << 16) | (buf[p + 3] << 24)) >>> 0;
+    }
+    let a = a0, b = b0, c = c0, d = d0;
+    for (let i = 0; i < 64; i++) {
+      let f, g;
+      if (i < 16) {
+        f = (b & c) | (~b & d);
+        g = i;
+      } else if (i < 32) {
+        f = (d & b) | (~d & c);
+        g = (5 * i + 1) % 16;
+      } else if (i < 48) {
+        f = b ^ c ^ d;
+        g = (3 * i + 5) % 16;
+      } else {
+        f = c ^ (b | ~d);
+        g = (7 * i) % 16;
+      }
+      const tmp = d;
+      d = c;
+      c = b;
+      const x = (a + f + MD5_K[i] + M[g]) >>> 0;
+      const sh = MD5_S[i];
+      b = (b + ((x << sh) | (x >>> (32 - sh)))) >>> 0;
+      a = tmp;
+    }
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+  const out = new Uint8Array(16);
+  const vals = [a0, b0, c0, d0];
+  for (let i = 0; i < 4; i++) {
+    const v = vals[i];
+    out[i * 4] = v & 255;
+    out[i * 4 + 1] = (v >>> 8) & 255;
+    out[i * 4 + 2] = (v >>> 16) & 255;
+    out[i * 4 + 3] = (v >>> 24) & 255;
   }
   return out;
+}
+
+const AES_SBOX = (function () {
+  const sbox = new Uint8Array(256);
+  let p = 1, q = 1;
+  do {
+    p = p ^ ((p << 1) & 0xff) ^ (p & 0x80 ? 0x1b : 0);
+    q ^= q << 1;
+    q ^= q << 2;
+    q ^= q << 4;
+    q &= 0xff;
+    if (q & 0x80) q ^= 0x09;
+    const x = q ^ ((q << 1) | (q >> 7)) ^ ((q << 2) | (q >> 6)) ^ ((q << 3) | (q >> 5)) ^ ((q << 4) | (q >> 4));
+    sbox[p] = (x ^ 0x63) & 0xff;
+  } while (p !== 1);
+  sbox[0] = 0x63;
+  return sbox;
+})();
+
+function aesXtime(a) {
+  return ((a << 1) ^ (a & 0x80 ? 0x1b : 0)) & 0xff;
+}
+
+function aesExpandKey(key) {
+  const Nk = 8;
+  const Nr = 14;
+  const w = new Uint8Array(16 * (Nr + 1));
+  w.set(key);
+  const Rcon = [0, 1, 2, 4, 8, 16, 32, 64, 128, 27, 54];
+  for (let i = Nk; i < 4 * (Nr + 1); i++) {
+    let t0 = w[(i - 1) * 4], t1 = w[(i - 1) * 4 + 1], t2 = w[(i - 1) * 4 + 2], t3 = w[(i - 1) * 4 + 3];
+    if (i % Nk === 0) {
+      const tmp = t0;
+      t0 = AES_SBOX[t1] ^ Rcon[i / Nk];
+      t1 = AES_SBOX[t2];
+      t2 = AES_SBOX[t3];
+      t3 = AES_SBOX[tmp];
+    } else if (i % Nk === 4) {
+      t0 = AES_SBOX[t0];
+      t1 = AES_SBOX[t1];
+      t2 = AES_SBOX[t2];
+      t3 = AES_SBOX[t3];
+    }
+    w[i * 4] = w[(i - Nk) * 4] ^ t0;
+    w[i * 4 + 1] = w[(i - Nk) * 4 + 1] ^ t1;
+    w[i * 4 + 2] = w[(i - Nk) * 4 + 2] ^ t2;
+    w[i * 4 + 3] = w[(i - Nk) * 4 + 3] ^ t3;
+  }
+  return w;
+}
+
+function aesEncryptBlock(w, block) {
+  const s = new Uint8Array(block);
+  for (let i = 0; i < 16; i++) s[i] ^= w[i];
+  for (let round = 1; round <= 14; round++) {
+    for (let i = 0; i < 16; i++) s[i] = AES_SBOX[s[i]];
+    let t;
+    t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
+    t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
+    t = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = s[3]; s[3] = t;
+    if (round !== 14) {
+      for (let c = 0; c < 4; c++) {
+        const i = c * 4;
+        const a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3];
+        const t0 = aesXtime(a0), t1 = aesXtime(a1), t2 = aesXtime(a2), t3 = aesXtime(a3);
+        s[i] = t0 ^ t1 ^ a1 ^ a2 ^ a3;
+        s[i + 1] = a0 ^ t1 ^ t2 ^ a2 ^ a3;
+        s[i + 2] = a0 ^ a1 ^ t2 ^ t3 ^ a3;
+        s[i + 3] = t0 ^ a0 ^ a1 ^ a2 ^ t3;
+      }
+    }
+    const rk = round * 16;
+    for (let i = 0; i < 16; i++) s[i] ^= w[rk + i];
+  }
+  return s;
+}
+
+function aesCbcEncryptBase64(keyBytes, ivBytes, plainBytes) {
+  if (!keyBytes || keyBytes.length !== 32 || !ivBytes || ivBytes.length !== 16) return "";
+  const w = aesExpandKey(keyBytes);
+  const padLen = 16 - (plainBytes.length % 16);
+  const total = plainBytes.length + padLen;
+  const padded = new Uint8Array(total);
+  padded.set(plainBytes);
+  for (let i = plainBytes.length; i < total; i++) padded[i] = padLen;
+  const out = new Uint8Array(total);
+  let prev = new Uint8Array(ivBytes);
+  for (let off = 0; off < total; off += 16) {
+    const blk = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) blk[i] = padded[off + i] ^ prev[i];
+    const enc = aesEncryptBlock(w, blk);
+    out.set(enc, off);
+    prev = enc;
+  }
+  return bytesToBase64(out);
 }
 
 function rc4(keyBytes, dataBytes) {
@@ -148,17 +352,16 @@ function rc4(keyBytes, dataBytes) {
 }
 
 function md5Hex(str) {
-  return CJ.MD5(CJ.enc.Utf8.parse(String(str))).toString(CJ.enc.Hex);
+  return bytesToHex(md5Bytes(utf8Encode(String(str))));
 }
 
 let DATA_PARAM_CACHE = "";
 function dataParam() {
   if (DATA_PARAM_CACHE) return DATA_PARAM_CACHE;
-  const key = CJ.enc.Utf8.parse(md5Hex(CONST_C));
-  const iv = CJ.enc.Utf8.parse(CONST_C);
-  const msg = CJ.enc.Utf8.parse(md5Hex(CONST_D));
-  const enc = CJ.AES.encrypt(msg, key, {iv: iv, mode: CJ.mode.CBC, padding: CJ.pad.Pkcs7});
-  DATA_PARAM_CACHE = enc.ciphertext.toString(CJ.enc.Base64);
+  const key = utf8Encode(md5Hex(CONST_C));
+  const iv = utf8Encode(CONST_C);
+  const msg = utf8Encode(md5Hex(CONST_D));
+  DATA_PARAM_CACHE = aesCbcEncryptBase64(key, iv, msg);
   return DATA_PARAM_CACHE;
 }
 
@@ -203,7 +406,7 @@ function strHash(s) {
   return h.toString(36);
 }
 
-function cacheGet(key) {
+function cacheGet(key, ttl) {
   try {
     if (typeof local === "undefined" || !local || typeof local.get !== "function") return null;
     const raw = local.get(key);
@@ -211,18 +414,96 @@ function cacheGet(key) {
     const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (!obj || typeof obj !== "object") return null;
     if (typeof obj.t !== "number" || !Object.prototype.hasOwnProperty.call(obj, "d")) return null;
+    const maxAge = typeof ttl === "number" && ttl > 0 ? ttl : (typeof obj.ttl === "number" && obj.ttl > 0 ? obj.ttl : CACHE_TTL);
     const age = Date.now() - obj.t;
-    if (!(age >= 0 && age <= CACHE_TTL)) return null;
+    if (!(age >= 0 && age <= maxAge)) return null;
     return obj.d;
   } catch (e) {
     return null;
   }
 }
 
-function cacheSet(key, data) {
+function cacheRemoveKey(key) {
+  try {
+    if (typeof key !== "string" || key.indexOf("smys_") !== 0) return;
+    if (typeof local === "undefined" || !local) return;
+    if (typeof local.delete === "function") {
+      local.delete(key);
+    } else if (typeof local.set === "function") {
+      local.set(key, "");
+    }
+  } catch (e) {
+    // 删除异常忽略
+  }
+}
+
+function cacheCleanupIndex(idxKey, idx, now) {
+  try {
+    const keys = Object.keys(idx);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (k === idxKey || k.indexOf("smys_") !== 0) {
+        delete idx[k];
+        continue;
+      }
+      const meta = idx[k];
+      const t = meta && Number(meta.t);
+      const ttl = meta && Number(meta.ttl);
+      if (!isFinite(t) || !isFinite(ttl) || ttl <= 0) {
+        delete idx[k];
+        cacheRemoveKey(k);
+        continue;
+      }
+      if (now - t > ttl) {
+        cacheRemoveKey(k);
+        delete idx[k];
+      }
+    }
+    const remain = Object.keys(idx);
+    if (remain.length > CACHE_MAX_KEYS) {
+      remain.sort((a, b) => {
+        const ta = Number(idx[a] && idx[a].t) || 0;
+        const tb = Number(idx[b] && idx[b].t) || 0;
+        return (ta - tb) || (a < b ? -1 : (a > b ? 1 : 0));
+      });
+      const extra = remain.length - CACHE_MAX_KEYS;
+      for (let i = 0; i < extra; i++) {
+        const k = remain[i];
+        delete idx[k];
+        cacheRemoveKey(k);
+      }
+    }
+  } catch (e) {
+    // 清理异常忽略
+  }
+}
+
+function cacheSet(key, data, ttl, idxKey) {
   try {
     if (typeof local === "undefined" || !local || typeof local.set !== "function") return;
-    local.set(key, JSON.stringify({t: Date.now(), d: data}));
+    if (typeof key !== "string" || key.indexOf("smys_") !== 0) return;
+    const now = Date.now();
+    const life = typeof ttl === "number" && ttl > 0 ? ttl : CACHE_TTL;
+    local.set(key, JSON.stringify({t: now, d: data, ttl: life}));
+    if (typeof idxKey !== "string" || idxKey.indexOf("smys_") !== 0) return;
+    let idx = null;
+    try {
+      const rawIdx = local.get(idxKey);
+      if (rawIdx != null && rawIdx !== "") {
+        const parsed = typeof rawIdx === "string" ? JSON.parse(rawIdx) : rawIdx;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) idx = parsed;
+      }
+    } catch (e) {
+      idx = null;
+    }
+    if (!idx) idx = {};
+    idx[key] = {t: now, ttl: life};
+    cacheCleanupIndex(idxKey, idx, now);
+    try {
+      local.set(idxKey, JSON.stringify(idx));
+    } catch (e) {
+      // 索引写入异常忽略
+    }
   } catch (e) {
     // 缓存异常忽略
   }
@@ -414,9 +695,13 @@ export default class SmysSpider extends Spider {
     return decryptResponse(res.content);
   }
 
+  _cacheIndexKey() {
+    return "smys_cache_idx_" + this.tag;
+  }
+
   async _fetchFlitter(cls) {
-    const j = await this._request("vod/?&ac=flitter&class=" + encodeURIComponent(cls), true);
-    if (!j || typeof j !== "object" || !Array.isArray(j.flitter)) return [];
+    const j = await this._request("vod/?&ac=flitter&class=" + encodeURIComponent(cls), true).catch(() => null);
+    if (!j || typeof j !== "object" || !Array.isArray(j.flitter)) return null;
     return j.flitter;
   }
 
@@ -444,8 +729,8 @@ export default class SmysSpider extends Spider {
   }
 
   async homeContent(filter) {
-    const key = "smys_home_" + this.tag;
-    const cached = cacheGet(key);
+    const key = "smys_filters_" + this.tag;
+    const cached = cacheGet(key, FILTER_CACHE_TTL);
     if (cached && Array.isArray(cached.class) && cached.class.length) return cached;
 
     const raw = await this._request("Category", false);
@@ -468,22 +753,25 @@ export default class SmysSpider extends Spider {
     if (!classes.length) return {class: [], filters: {}};
 
     const filters = {};
+    let flitterOk = 0;
     try {
-      const flitters = await Promise.all(classes.map((c) => this._fetchFlitter(c.type_id).catch(() => [])));
+      const flitters = await Promise.all(classes.map((c) => this._fetchFlitter(c.type_id).catch(() => null)));
       for (let i = 0; i < classes.length; i++) {
-        filters[classes[i].type_id] = buildFilterGroups(flitters[i]);
+        const arr = flitters[i];
+        if (arr) flitterOk++;
+        filters[classes[i].type_id] = buildFilterGroups(arr || []);
       }
     } catch (e) {
       for (let i = 0; i < classes.length; i++) filters[classes[i].type_id] = buildFilterGroups([]);
     }
     const out = {class: classes, filters: filters};
-    cacheSet(key, out);
+    if (flitterOk > 0) cacheSet(key, out, FILTER_CACHE_TTL, this._cacheIndexKey());
     return out;
   }
 
   async homeVideoContent() {
     const key = "smys_homevod_" + this.tag;
-    const cached = cacheGet(key);
+    const cached = cacheGet(key, CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
 
     const classes = ["movie", "tvplay", "duanju"];
@@ -501,7 +789,7 @@ export default class SmysSpider extends Spider {
       }
     }
     const out = {list: list};
-    if (list.length) cacheSet(key, out);
+    if (list.length) cacheSet(key, out, CACHE_TTL, this._cacheIndexKey());
     return out;
   }
 
@@ -510,13 +798,13 @@ export default class SmysSpider extends Spider {
     const page = Math.max(1, parseInt(pg, 10) || 1);
     const query = buildFilterQuery(extend);
     const key = "smys_cat_" + this.tag + "_" + encodeURIComponent(cls) + "_" + page + "_" + (query || "all");
-    const cached = cacheGet(key);
+    const cached = cacheGet(key, CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     if (!cls) return {list: [], page: page, pagecount: 0, total: 0, limit: 0};
 
     const res = await this._listPage(cls, page, query).catch(() => null);
     if (!res) return {list: [], page: page, pagecount: 0, total: 0, limit: 0};
-    if (res.list.length) cacheSet(key, res);
+    if (res.list.length) cacheSet(key, res, CACHE_TTL, this._cacheIndexKey());
     return res;
   }
 
@@ -524,6 +812,10 @@ export default class SmysSpider extends Spider {
     const kw = key == null ? "" : String(key).trim();
     const page = Math.max(1, parseInt(pg, 10) || 1);
     if (!kw) return {list: [], page: page, pagecount: 0, total: 0, limit: 0};
+
+    const cacheKey = "smys_search_" + this.tag + "_" + encodeURIComponent(kw) + "_" + page;
+    const cached = cacheGet(cacheKey, CACHE_TTL);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
 
     const path = "vod/?ac=list&zm=" + encodeURIComponent(kw) + "&page=" + page;
     const j = await this._request(path, true).catch(() => null);
@@ -535,13 +827,15 @@ export default class SmysSpider extends Spider {
       const v = mapVod(rawList[i]);
       if (v) list.push(v);
     }
-    return {
+    const out = {
       list: list,
       page: page,
       pagecount: Number(j.totalpage != null ? j.totalpage : 0) || 0,
       total: Number(j.videonum != null ? j.videonum : 0) || 0,
       limit: list.length,
     };
+    if (list.length) cacheSet(cacheKey, out, CACHE_TTL, this._cacheIndexKey());
+    return out;
   }
 
   async detailContent(ids) {
@@ -549,14 +843,14 @@ export default class SmysSpider extends Spider {
     id = id == null ? "" : String(id).trim();
     if (!id) return {list: []};
     const key = "smys_detail_" + this.tag + "_" + encodeURIComponent(id);
-    const cached = cacheGet(key);
+    const cached = cacheGet(key, DETAIL_CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
 
     const j = await this._request("vod/?ac=detail&ids=" + encodeURIComponent(id), true).catch(() => null);
     if (!j || typeof j !== "object") return {list: []};
     if (Array.isArray(j)) {
       if (!j.length) return {list: []};
-      return this._detailFrom(j[0], id, key);
+      return this._detailFrom(j[0], id, key, this._cacheIndexKey());
     }
     if (j.code != null && Number(j.code) !== 200) return {list: []};
     let d = j;
@@ -564,10 +858,10 @@ export default class SmysSpider extends Spider {
       d = Array.isArray(d.data) ? d.data[0] : d.data;
       if (!d) return {list: []};
     }
-    return this._detailFrom(d, id, key);
+    return this._detailFrom(d, id, key, this._cacheIndexKey());
   }
 
-  _detailFrom(d, id, cacheKey) {
+  _detailFrom(d, id, cacheKey, idxKey) {
     if (!d || typeof d !== "object") return {list: []};
     const name = d.title != null ? d.title : (d.vod_name != null ? d.vod_name : "");
     if (name === "" || name == null) return {list: []};
@@ -606,7 +900,7 @@ export default class SmysSpider extends Spider {
       vod_play_url: plays.join("$$$"),
     };
     const out = {list: [vod]};
-    if (vod.vod_name) cacheSet(cacheKey, out);
+    if (vod.vod_name) cacheSet(cacheKey, out, DETAIL_CACHE_TTL, idxKey);
     return out;
   }
 
@@ -619,3 +913,25 @@ export default class SmysSpider extends Spider {
     return {parse: 1, url: url, header: {}};
   }
 }
+
+export const __smysInternals = {
+  CACHE_TTL,
+  DETAIL_CACHE_TTL,
+  FILTER_CACHE_TTL,
+  CACHE_MAX_KEYS,
+  utf8Encode,
+  utf8Decode,
+  bytesToHex,
+  bytesToBase64,
+  base64ToBytes,
+  md5Bytes,
+  md5Hex,
+  aesCbcEncryptBase64,
+  rc4,
+  dataParam,
+  respKey,
+  timeKeyParam,
+  decryptResponse,
+  cacheGet,
+  cacheSet,
+};
