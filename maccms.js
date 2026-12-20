@@ -229,17 +229,28 @@ export default class MaccmsSpider extends Spider {
     const cached = cacheGet(key, CACHE_TTL);
     if (cached && Array.isArray(cached.class) && cached.class.length) return cached;
     const j = await this.fetchJson({ac: "list"});
+    const rawClass = (j && j.class) || [];
     const classes = [];
     const seen = {};
-    ((j && j.class) || []).forEach((c) => {
+    rawClass.forEach((c) => {
       if (!c) return;
       const id = String(c.type_id != null ? c.type_id : "");
       if (!id || seen[id]) return;
       seen[id] = 1;
-      classes.push({type_id: id, type_name: String(c.type_name || "")});
+      classes.push({type_id: id, type_name: String(c.type_name || ""), type_pid: c.type_pid != null ? c.type_pid : null});
     });
-    const out = {class: classes, filters: {}};
-    if (classes.length) cacheSet(key, out, CACHE_TTL, this._cacheIndexKey());
+    // 扁平分类（无 type_pid）源：过滤掉空的顶层大类名称，避免点进去返回空列表
+    const hasPid = classes.some((c) => c.type_pid != null && String(c.type_pid) !== "");
+    let outClasses = classes;
+    if (!hasPid) {
+      const EMPTY_PARENT_NAMES = new Set(["电影", "电视剧", "连续剧", "综艺", "动漫"]);
+      const filtered = classes.filter((c) => !EMPTY_PARENT_NAMES.has(String(c.type_name || "").trim()));
+      // 边界：过滤后为空则回退保留原列表
+      if (filtered.length) outClasses = filtered;
+    }
+    const outClass = outClasses.map((c) => ({type_id: c.type_id, type_name: c.type_name}));
+    const out = {class: outClass, filters: {}};
+    if (outClass.length) cacheSet(key, out, CACHE_TTL, this._cacheIndexKey());
     return out;
   }
 
