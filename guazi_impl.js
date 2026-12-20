@@ -185,6 +185,18 @@ function searchVod(it) {
 
 const SEARCH_PAGE_SIZE = 24;
 
+// 瓜子搜索接口是模糊匹配（会返回同字/近义片名），客户端再按标题关键词过滤
+function normSearchText(s) {
+  return String(s || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
+}
+function titleMatchesKeyword(title, keyword) {
+  const nt = normSearchText(title);
+  const nk = normSearchText(keyword);
+  if (!nk) return true;
+  if (!nt) return false;
+  return nt.indexOf(nk) >= 0 || (nt.length >= 2 && nk.indexOf(nt) >= 0);
+}
+
 // 播放 id 编码：携带 vod_id/vurl_id/集名/主地址/同集备用地址，旧版原始 URL id 仍兼容
 function b64urlEncode(s) {
   try {
@@ -343,7 +355,9 @@ export function __jsEvalReturn() {
         tid: 0, area: 0, year: 0, sort: "d_id",
         keywords: key, page, pageSize: SEARCH_PAGE_SIZE,
       });
-      const list = (r && Array.isArray(r.list) ? r.list : []).map(searchVod);
+      const list = (r && Array.isArray(r.list) ? r.list : [])
+        .map(searchVod)
+        .filter((x) => titleMatchesKeyword(x.vod_name, key));
       const total = r && r.total ? Number(r.total) : list.length;
       const out = JSON.stringify({
         page,
