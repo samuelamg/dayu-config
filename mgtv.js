@@ -1208,8 +1208,9 @@ async function resolveHotPlay(id) {
   return null;
 }
 
-// 首页/分类短时缓存（TTL 5 分钟）：只缓存成功且非空结果；读写异常忽略不影响原逻辑
+// 首页 10 分钟、分类/详情 5 分钟缓存：只缓存成功且非空结果；读写异常忽略不影响原逻辑
 const LIST_CACHE_TTL = 300000;
+const HOME_CACHE_TTL = 600000;
 const MGTV_HOME_CACHE_KEY = "mgtv_home_v1";
 
 // mgtv_titles 剧集 URL→片名映射上限：超出按 Object.keys 顺序淘汰最旧条目（读取方逻辑不变）
@@ -1221,14 +1222,15 @@ function mgtvStrHash(s) {
   return h.toString(36);
 }
 
-function mgtvCacheGet(key) {
+function mgtvCacheGet(key, ttl) {
   try {
     const raw = local.get(key);
     if (!raw) return null;
     const o = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (!o || typeof o.t !== "number" || !o.d || typeof o.d !== "object") return null;
     const age = Date.now() - o.t;
-    if (!(age >= 0 && age <= LIST_CACHE_TTL)) return null;
+    const maxAge = typeof ttl === "number" && ttl > 0 ? ttl : LIST_CACHE_TTL;
+    if (!(age >= 0 && age <= maxAge)) return null;
     return o.d;
   } catch (e) {
     return null;
@@ -1355,7 +1357,7 @@ export default class MgtvSpider extends Spider {
   }
 
   async homeVideoContent() {
-    const cached = mgtvCacheGet(MGTV_HOME_CACHE_KEY);
+    const cached = mgtvCacheGet(MGTV_HOME_CACHE_KEY, HOME_CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const html = await getText("https://pianku.api.mgtv.com/rider/list/pcweb/v3?platform=pcweb&channelId=2&pn=1&pc=20&hudong=1&_support=10000000&kind=a1&area=a1&year=all&sort=all&chargeInfo=all", {"User-Agent": PC_UA, "Referer": "https://www.mgtv.com/"});
     const j = parseJson(html);
@@ -1534,10 +1536,20 @@ export default class MgtvSpider extends Spider {
       };
       addPage(data);
       const totalPage = parseInt(data.total_page || "1", 10) || 1;
-      for (let i = 2; i <= totalPage; i++) {
-        const p = await getText("https://pcweb.api.mgtv.com/episode/list?page=" + i + "&size=50&video_id=" + encodeURIComponent(id), headers);
-        const pj = parseJson(p);
-        if (pj && pj.data) addPage(pj.data);
+      if (totalPage > 1) {
+        const pageNums = [];
+        for (let i = 2; i <= totalPage; i++) pageNums.push(i);
+        const pageResults = await Promise.all(pageNums.map(async (i) => {
+          try {
+            const p = await getText("https://pcweb.api.mgtv.com/episode/list?page=" + i + "&size=50&video_id=" + encodeURIComponent(id), headers);
+            return parseJson(p);
+          } catch (e) {
+            return null;
+          }
+        }));
+        pageResults.forEach((pj) => {
+          if (pj && pj.data) addPage(pj.data);
+        });
       }
       vod.vod_play_url = eps.join("#");
       try {

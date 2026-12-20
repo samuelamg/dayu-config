@@ -3,7 +3,7 @@
 let t="";
 const EXCLUDE_TYPES=new Set(["泰剧","日剧","美剧","台剧"]);
 const HEADERS={"User-Agent":"okhttp-okgo/jeasonlzy",Connection:"Keep-Alive","Accept-Language":"zh-CN,zh;q=0.8"};
-const RB_TTL=300000,RB_CLASS_TTL=600000;
+const RB_TTL=300000,RB_CLASS_TTL=600000,RB_HOME_TTL=600000;
 
 function rbHash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(36)}
 function rbKey(kind,id){return "rb_"+kind+"_"+rbHash(String(t))+"_"+(id||"")}
@@ -80,7 +80,7 @@ async function home(r){
 }
 
 async function homeVod(){
-  const _k=rbKey("home",""),_c=rbGet(_k,RB_TTL);
+  const _k=rbKey("home",""),_c=rbGet(_k,RB_HOME_TTL);
   if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify({list:_c.list});
   if(!t)return JSON.stringify({list:[]});
   const r=await req(`${t}/v3/type/tj_vod`,{method:"post",data:rbSign({"":""}),postType:"form",headers:HEADERS});
@@ -90,7 +90,7 @@ async function homeVod(){
   list.push(...rbVodList(n.loop||[]));
   for(const t of n.type_vod||[])EXCLUDE_TYPES.has(t.type_name)||list.push(...rbVodList(t.vod||[]));
   const _out={list};
-  if(list.length)rbSet(_k,_out);
+  if(list.length)rbSet(_k,_out,RB_HOME_TTL);
   return JSON.stringify(_out);
 }
 

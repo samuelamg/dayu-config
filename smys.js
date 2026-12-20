@@ -10,6 +10,7 @@ const OS = "30";
 const API_UA = "okhttp/3.10.0";
 const PLAY_UA = "okhttp/3.10.0";
 const CACHE_TTL = 5 * 60 * 1000;
+const HOME_CACHE_TTL = 10 * 60 * 1000;
 const DETAIL_CACHE_TTL = 30 * 60 * 1000;
 const FILTER_CACHE_TTL = 24 * 60 * 60 * 1000;
 const CACHE_MAX_KEYS = 200;
@@ -771,7 +772,7 @@ export default class SmysSpider extends Spider {
 
   async homeVideoContent() {
     const key = "smys_homevod_" + this.tag;
-    const cached = cacheGet(key, CACHE_TTL);
+    const cached = cacheGet(key, HOME_CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
 
     const classes = ["movie", "tvplay", "duanju"];
@@ -789,7 +790,7 @@ export default class SmysSpider extends Spider {
       }
     }
     const out = {list: list};
-    if (list.length) cacheSet(key, out, CACHE_TTL, this._cacheIndexKey());
+    if (list.length) cacheSet(key, out, HOME_CACHE_TTL, this._cacheIndexKey());
     return out;
   }
 
@@ -916,6 +917,7 @@ export default class SmysSpider extends Spider {
 
 export const __smysInternals = {
   CACHE_TTL,
+  HOME_CACHE_TTL,
   DETAIL_CACHE_TTL,
   FILTER_CACHE_TTL,
   CACHE_MAX_KEYS,
