@@ -24,6 +24,7 @@
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/site5.js",
       "ext": "http://v.rbotv.cn",
+      "quickSearch": 1,
       "filterable": 1
     },
     {
@@ -64,6 +65,7 @@
       "jar": "https://samuelamg.github.io/dayu-config/lr.jar?v=2",
       "api": "csp_Jpys",
       "ext": "https://www.sizhengxt.com,https://www.jiabaide.cn",
+      "quickSearch": 1,
       "filterable": 1
     },
     {

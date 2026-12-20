@@ -104,11 +104,23 @@ async function category(e,r,n,a){
   return JSON.stringify(_out);
 }
 
+// 搜索支持真分页：/v3/home/search 传 page 参数（默认每页 12 条）；接口不返回 total/pagecount，
+// 故 total 为按页累计得到的下界，pagecount 按是否满页推导（满页则 +1 表示可能还有下一页）
+const RB_SEARCH_PAGE_SIZE=12;
 async function search(keyword,quick,pg=1){
-  if(!t)return JSON.stringify({list:[]});
-  const r=await req(`${t}/v3/home/search`,{method:"post",data:rbSign({keyword}),postType:"form",headers:HEADERS});
-  const list=rbVodList(JSON.parse(r.content).data.list);
-  return JSON.stringify({list,page:parseInt(pg||"1")});
+  const p=parseInt(pg,10)||1;
+  const kw=String(keyword==null?"":keyword);
+  if(!kw.trim())return JSON.stringify({list:[],page:p});
+  const _k=rbKey("search",encodeURIComponent(kw)+"_"+p);
+  const _c=rbGet(_k,RB_TTL);
+  if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);
+  if(!t)return JSON.stringify({list:[],page:p});
+  const r=await req(`${t}/v3/home/search`,{method:"post",data:rbSign({keyword:kw,page:p.toString()}),postType:"form",headers:HEADERS});
+  const j=JSON.parse(r.content);
+  const list=rbVodList((j&&j.data&&j.data.list)||[]);
+  const _out={list,page:p,pagecount:list.length>=RB_SEARCH_PAGE_SIZE?p+1:p,limit:RB_SEARCH_PAGE_SIZE,total:(p-1)*RB_SEARCH_PAGE_SIZE+list.length};
+  if(list.length)rbSet(_k,_out);
+  return JSON.stringify(_out);
 }
 
 async function detail(vodId){
