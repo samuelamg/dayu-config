@@ -40,6 +40,10 @@ function titleMatchesKeyword(title, keyword) {
   if (!nt) return false;
   return nt.indexOf(nk) >= 0 || (nt.length >= 2 && nk.indexOf(nt) >= 0);
 }
+function vodMatchesKeyword(vod, keyword) {
+  if (!vod) return false;
+  return titleMatchesKeyword(vod.vod_name, keyword) || titleMatchesKeyword(vod.vod_sub, keyword);
+}
 function cleanSearchTitle(s){return String(s||"").replace(/<[^>]*>/g,"").replace(/&[a-z#0-9]+;/gi,"").trim()}
 
 function apiUrl(base, params) {
@@ -69,6 +73,7 @@ function mapVod(it) {
   return {
     vod_id: String(it.vod_id != null ? it.vod_id : ""),
     vod_name: String(it.vod_name || ""),
+    vod_sub: String(it.vod_sub || ""),
     vod_pic: String(it.vod_pic || ""),
     vod_remarks: String(it.vod_remarks || it.vod_time || ""),
     type_name: String(it.type_name || it.vod_class || ""),
@@ -440,11 +445,11 @@ export default class MaccmsSpider extends Spider {
     const cached = cacheGet(ck, CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) {
       // 兼容旧版未过滤缓存：命中后仍按标题过滤，全部无关时忽略缓存重新请求
-      const fl = cached.list.filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
+      const fl = cached.list.filter((x) => x && vodMatchesKeyword(x, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
       if (fl.length) return Object.assign({}, cached, {list: fl});
     }
     const j = await this.fetchJson({ac: "detail", wd: keyword, pg: page});
-    const list = mapList(j).filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
+    const list = mapList(j).filter((x) => x && vodMatchesKeyword(x, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
     const out = {list, page, pagecount: 1, limit: list.length || 20, total: list.length};
     if (list.length) cacheSet(ck, out, CACHE_TTL, this._cacheIndexKey());
     return out;
