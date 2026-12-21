@@ -648,6 +648,37 @@ function pickDirectLines(videoList) {
   return groups;
 }
 
+// 无直链时的网页线路回退：把 jinpai/qq/qiyi 等网页线路组映射为播放线路，
+// 每集地址为可被 playerContent 识别为 parse:1 的页面 URL（忽略非 http 的占位值如 co_xxx）
+function pickWebLines(videoList) {
+  const groups = [];
+  const arr = Array.isArray(videoList) ? videoList : [];
+  for (let idx = 0; idx < arr.length; idx++) {
+    const g = arr[idx];
+    if (!g || typeof g !== "object") continue;
+    const type = String(g.type || "").trim();
+    const lower = type.toLowerCase();
+    if (!WEB_LINE_TYPES[lower]) continue;
+    const items = Array.isArray(g.list) ? g.list : (Array.isArray(g.urls) ? g.urls : []);
+    const eps = [];
+    for (let i = 0; i < items.length; i++) {
+      const ep = items[i];
+      if (!ep) continue;
+      const u = String(ep.url != null ? ep.url : (ep.link != null ? ep.link : "")).trim();
+      if (!/^https?:\/\//i.test(u)) continue;
+      const nm = sanitizeEpName(ep.title != null ? ep.title : (ep.name != null ? ep.name : String(eps.length + 1)));
+      eps.push(nm + "$" + u);
+    }
+    if (!eps.length) continue;
+    groups.push({
+      type: type || ("web" + idx),
+      idx: idx,
+      eps: eps,
+    });
+  }
+  return groups;
+}
+
 export default class SmysSpider extends Spider {
   constructor() {
     super();
@@ -890,7 +921,9 @@ export default class SmysSpider extends Spider {
     const name = d.title != null ? d.title : (d.vod_name != null ? d.vod_name : "");
     if (name === "" || name == null) return {list: []};
 
-    const groups = pickDirectLines(d.video_list);
+    // 正常只输出直链媒体线路；仅当直链为空时回退网页线路（parse:1 页面地址）
+    let groups = pickDirectLines(d.video_list);
+    if (!groups.length) groups = pickWebLines(d.video_list);
     const froms = [];
     const plays = [];
     const seenFlags = {};

@@ -365,7 +365,16 @@ export function __jsEvalReturn() {
         if (typeof obj === "string") { try { obj = JSON.parse(obj); } catch (e) { obj = null; } }
         if (obj && Array.isArray(obj.list)) {
           const fl = obj.list.filter((x) => x && titleMatchesKeyword(x.vod_name, key)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
-          if (fl.length) return JSON.stringify(Object.assign({}, obj, {list: fl}));
+          if (fl.length) {
+            const hit = Object.assign({}, obj, {list: fl});
+            // 旧版缓存含未过滤 total：去掉误导字段，并避免沿用偏大的 pagecount 产生空翻页
+            if (Object.prototype.hasOwnProperty.call(obj, "total")) {
+              delete hit.total;
+              hit.page = page;
+              hit.pagecount = fl.length >= SEARCH_PAGE_SIZE ? page + 1 : page;
+            }
+            return JSON.stringify(hit);
+          }
         }
       }
       // gz360.tv Nuxt 移动端搜索页实际调用；/H5/Search/GetList 已废弃（不存在的路由）
@@ -373,16 +382,18 @@ export function __jsEvalReturn() {
         tid: 0, area: 0, year: 0, sort: "d_id",
         keywords: key, page, pageSize: SEARCH_PAGE_SIZE,
       });
-      const list = (r && Array.isArray(r.list) ? r.list : [])
+      const rawList = (r && Array.isArray(r.list)) ? r.list : [];
+      const list = rawList
         .map(searchVod)
         .filter((x) => x && titleMatchesKeyword(x.vod_name, key))
         .map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
-      const total = r && r.total ? Number(r.total) : list.length;
+      // pagecount 按当前页原始结果（过滤前）是否满页推导，避免接口未过滤 total 偏大造成空翻页；
+      // 不再返回未过滤 total 以免误导
+      const pagecount = rawList.length >= SEARCH_PAGE_SIZE ? page + 1 : page;
       const out = JSON.stringify({
         page,
-        pagecount: Math.max(1, Math.ceil(total / SEARCH_PAGE_SIZE)),
+        pagecount,
         limit: SEARCH_PAGE_SIZE,
-        total,
         list,
       });
       if (list.length) cacheSet(ck, out);
