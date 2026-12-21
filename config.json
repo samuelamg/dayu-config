@@ -25,8 +25,9 @@
       "jar": "https://samuelamg.github.io/dayu-config/lr.jar?v=2",
       "api": "csp_Jpys",
       "ext": "https://www.sizhengxt.com,https://www.jiabaide.cn",
-      "quickSearch": 1,
-      "filterable": 1
+      "quickSearch": 0,
+      "filterable": 1,
+      "searchable": 0
     },
     {
       "key": "qiwei",
@@ -34,7 +35,7 @@
       "type": 3,
       "jar": "https://samuelamg.github.io/dayu-config/qiwei.jar?v=1",
       "api": "csp_Qiwei",
-      "searchable": 1,
+      "searchable": 0,
       "filterable": 0,
       "ext": {
         "site": [
@@ -42,7 +43,8 @@
           "https://www.qwmkv.com",
           "https://www.qwfilm.com"
         ]
-      }
+      },
+      "quickSearch": 0
     },
     {
       "key": "wsyzy",
@@ -88,8 +90,8 @@
       "name": "🌈天堂影视",
       "type": 3,
       "api": "csp_AppDrama",
-      "searchable": 1,
-      "quickSearch": 1,
+      "searchable": 0,
+      "quickSearch": 0,
       "jar": "https://samuelamg.github.io/dayu-config/tt.jar?v=4",
       "filterable": 1,
       "ext": {
