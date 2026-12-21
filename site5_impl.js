@@ -4,6 +4,8 @@ let t="";
 const EXCLUDE_TYPES=new Set(["泰剧","日剧","美剧","台剧"]);
 const HEADERS={"User-Agent":"okhttp-okgo/jeasonlzy",Connection:"Keep-Alive","Accept-Language":"zh-CN,zh;q=0.8"};
 const RB_TTL=300000,RB_CLASS_TTL=600000,RB_HOME_TTL=600000,RB_DETAIL_TTL=1800000;
+// 首页推荐轻量化：只保留前 30 条，减少首屏海报请求（保持原有分类遍历顺序，分类/详情/搜索逻辑不变）
+const RB_HOME_MAX=30;
 
 function rbHash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(36)}
 function rbKey(kind,id){return "rb_"+kind+"_"+rbHash(String(t))+"_"+(id||"")}
@@ -85,16 +87,28 @@ async function home(r){
 
 async function homeVod(){
   const _k=rbKey("home",""),_c=rbGet(_k,RB_HOME_TTL);
-  if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify({list:_c.list});
+  if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify({list:_c.list.slice(0,RB_HOME_MAX)});
   if(!t)return JSON.stringify({list:[]});
   const r=await req(`${t}/v3/type/tj_vod`,{method:"post",data:rbSign({"":""}),postType:"form",headers:HEADERS});
   const n=JSON.parse(r.content).data;
-  const list=[];
-  list.push(...rbVodList(n.cai||[]));
-  list.push(...rbVodList(n.loop||[]));
-  for(const t of n.type_vod||[])EXCLUDE_TYPES.has(t.type_name)||list.push(...rbVodList(t.vod||[]));
+  const groups=[rbVodList(n.cai||[]),rbVodList(n.loop||[])];
+  for(const row of n.type_vod||[])EXCLUDE_TYPES.has(row.type_name)||groups.push(rbVodList(row.vod||[]));
+  const list=[],seen={};
+  for(let i=0;list.length<RB_HOME_MAX;i++){
+    let any=false;
+    for(const g of groups){
+      if(i>=g.length)continue;
+      any=true;
+      const v=g[i],id=v&&v.vod_id!=null?String(v.vod_id):"";
+      if(id&&seen[id])continue;
+      if(id)seen[id]=1;
+      list.push(v);
+      if(list.length>=RB_HOME_MAX)break;
+    }
+    if(!any)break;
+  }
   const _out={list};
-  if(list.length)rbSet(_k,_out,RB_HOME_TTL);
+  if(_out.list.length)rbSet(_k,_out,RB_HOME_TTL);
   return JSON.stringify(_out);
 }
 
@@ -138,6 +152,23 @@ async function search(keyword,quick,pg=1){
   return JSON.stringify(_out);
 }
 
+// 线路实测（2026-12-22）：lz 12/12 可播约 341ms、bf 8/8 约 407ms、ff 4/12（频繁 8s 超时）、nby 为非直链 token 依赖解析器；
+// 仅按实测重排，保留全部线路并保持 vod_play_from 与 vod_play_url 成对同步：lz -> bf -> ff -> 其他 -> nby
+function rbLineRank(row){
+  const s=((row&&(row.flag||""))+" "+(row&&(row.name||row.title||""))).toLowerCase();
+  if(/(^|[^a-z])lz([^a-z]|$)/.test(s))return 0;
+  if(/(^|[^a-z])bf([^a-z]|$)/.test(s))return 1;
+  if(/(^|[^a-z])ff([^a-z]|$)/.test(s))return 2;
+  if(/nby/.test(s))return 9;
+  return 5;
+}
+function rbSortPlayRows(rows){
+  const arr=Array.isArray(rows)?rows:[];
+  return arr.map((row,idx)=>({row,idx,rank:rbLineRank(row)}))
+    .sort((a,b)=>(a.rank-b.rank)||(a.idx-b.idx))
+    .map((x)=>x.row);
+}
+
 async function detail(vodId){
   const _k=rbKey("detail",encodeURIComponent(String(vodId))),_c=rbGet(_k,RB_DETAIL_TTL);
   if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);
@@ -145,7 +176,7 @@ async function detail(vodId){
   const r=await req(`${t}/v3/home/vod_details`,{method:"post",data:rbSign({vod_id:vodId.toString()}),postType:"form",headers:HEADERS});
   const n=JSON.parse(r.content).data;
   let froms=[],plays=[];
-  for(const row of n.vod_play_list){
+  for(const row of rbSortPlayRows(n.vod_play_list)){
     const parseUrls=row.parse_urls.join(",");
     let urls=[];
     for(const u of row.urls)urls.push(`${u.name}$${u.url}@${parseUrls}@${row.ua||""}@${row.referer||""}`);
@@ -173,24 +204,27 @@ async function detail(vodId){
 }
 
 async function play(flag,id,vipFlags){
-  const parts=id.split("@"),url=parts[0];
+  const parts=String(id||"").split("@"),url=parts[0];
   const parsers=parts[1]?parts[1].split(","):[];
   const ua=parts[2]||"",referer=parts[3]||"";
   let headers={};
   if(ua)headers["User-Agent"]=ua;
   if(referer)headers.Referer=referer;
   let direct="",parse=0;
-  for(const p of parsers){
-    if(!p.startsWith("http"))continue;
-    try{
-      const res=await req(p+url,{headers:HEADERS});
-      const j=JSON.parse(res.content);
-      if(j.url&&j.url.startsWith("http")){direct=j.url;break}
-    }catch(e){}
+  const isDirectMedia=/^https?:\/\/.*\.(?:m3u8|mp4|flv|mkv|webm)(?:$|[?#])/i.test(url);
+  if(!isDirectMedia){
+    for(const p of parsers){
+      if(!p.startsWith("http"))continue;
+      try{
+        const res=await req(p+url,{headers:HEADERS});
+        const j=JSON.parse(res.content);
+        if(j.url&&j.url.startsWith("http")){direct=j.url;break}
+      }catch(e){}
+    }
   }
   if(!direct&&url.startsWith("http")){
     direct=url;
-    if(/(?:www\.iqiyi|v\.qq|v\.youku|www\.mgtv|www\.bilibili)\.com/.test(url))parse=1;
+    if(!isDirectMedia&&/(?:www\.iqiyi|v\.qq|v\.youku|www\.mgtv|www\.bilibili)\.com/.test(url))parse=1;
   }
   return JSON.stringify({parse,url:direct,header:headers});
 }

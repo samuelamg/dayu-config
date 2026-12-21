@@ -2956,13 +2956,13 @@ function decodeParseUrl(raw, pageUrl) {
 // 解析结果短时缓存：只缓存解析成功且校验通过的直链，TTL 10 分钟（失败结果不缓存）
 const PARSE_CACHE_TTL = 600000;
 const PARSE_CACHE_PREFIX = "tx_parse_";
-const PARSE_TIMEOUT = 4500;
-// 8s -> 10s：新增第三方解析/热门源标题兜底后整体仍受总预算约束（最坏约 10s，远低于 FongMi 30s 任务上限）
+// 实测 parsesId=4 偶发挂起：4500ms 会吃满 4.5s；降到 3000ms 后失败样本改走后续兜底，成功样本耗时不变
+const PARSE_TIMEOUT = 3000;
+// 总预算 10s：API 解析 -> 官方免费 getinfo -> 热门源 -> 麒麟兜底全部共享，最坏约 10s，远低于 FongMi 30s 任务上限
 const PARSE_TOTAL_BUDGET = 10000;
 const PARSE_API_BUDGET = 5200;
 const PARSE_ATTEMPTS = 2;
-// 预留给腾讯官方 getinfo 免费直出兜底（仅免费内容返回完整时长；VIP/试看严格拒绝）
-const OFFICIAL_RESERVE = 1500;
+// 官方 getinfo 超时上限（仅免费内容返回完整时长；VIP/试看严格拒绝）
 const OFFICIAL_TIMEOUT = 2500;
 const HOT_FALLBACK_BUDGET = 5500;
 const MACCMS_FALLBACK_BUDGET = 3000;
@@ -2993,17 +2993,27 @@ function writeParseCache(pageUrl, r) {
 }
 
 async function fetchParseOnce(base, pageUrl, timeout) {
-  let html = "";
+  let r = null;
   try {
-    html = await getText(base + encodeURIComponent(pageUrl), {"User-Agent": UA}, timeout);
-  } catch (e) { html = ""; }
-  if (!html) return null;
+    r = await net.req(base + encodeURIComponent(pageUrl), {headers: {"User-Agent": UA}, timeout});
+  } catch (e) {
+    return {ok: false, reason: "timeout"};
+  }
+  if (!r || r.error) {
+    const e = String((r && r.error) || "").toLowerCase();
+    return {ok: false, reason: /timeout|timed|abort|reset/.test(e) ? "timeout" : "network"};
+  }
+  if (Number(r.code) < 200 || Number(r.code) >= 300) return {ok: false, reason: "http"};
+  const html = String(r.content || "");
+  if (!html) return {ok: false, reason: "empty"};
   let j = null;
-  try { j = JSON.parse(html); } catch (e) { return null; }
-  if (!j || String(j.code) !== "200" || !j.url) return null;
+  try { j = JSON.parse(html); } catch (e) { return {ok: false, reason: "parse"}; }
+  if (!j) return {ok: false, reason: "parse"};
+  // 接口明确返回失败码（如 code=0）或坏地址（如 baidu.com 占位）：快速失败，不再重试同一接口
+  if (String(j.code) !== "200") return {ok: false, reason: "api_fail"};
   const u = decodeParseUrl(j.url, pageUrl);
-  if (!u) return null;
-  return {url: u, header: j.UA ? {"User-Agent": String(j.UA)} : {}};
+  if (!u) return {ok: false, reason: "bad_url"};
+  return {ok: true, result: {url: u, header: j.UA ? {"User-Agent": String(j.UA)} : {}}};
 }
 
 // 从腾讯播放页 URL 提取 vid（如 /x/cover/<cid>/<vid>.html）
@@ -3208,16 +3218,15 @@ async function resolveParse(pageUrl) {
   const cached = readParseCache(pageUrl);
   if (cached) return cached;
   // 解析优先级：
-  // 1) 雨鹿 parsesId=4 主解析（偶发返回 baidu.com/失败，保留重试）
+  // 1) 雨鹿 parsesId=4 主解析（实测偶发超时/返回 baidu.com/空 url）
   // 2) 雨鹿 parsesId=3 配置内备用
   // 3) 腾讯官方 getinfo 免费直出（免费内容最快；VIP/试看拒绝）
   // 4) 热门源 v.rbotv.cn 按剧名+集数兜底（直链 m3u8，并发探测可用性）
   // 5) 麒麟解析 free.maccms.xyz JSON 解析兜底（电影/剧集/动漫实测可出完整 m3u8）
-  // 全部失败返回 null -> playerContent 回退 parse:1 页面；总预算 10s，成功写 3 分钟缓存，失败不缓存
+  // 全部失败返回 null -> playerContent 回退 parse:1 页面；总预算 10s，成功写 10 分钟缓存，失败不缓存
   const start = Date.now();
   const deadline = start + PARSE_TOTAL_BUDGET;
   const parseDeadline = Math.min(deadline, start + PARSE_API_BUDGET);
-  const fallbackEnd = deadline - OFFICIAL_RESERVE;
   const apis = [
     "http://103.236.55.163:6565/api/index?parsesId=4&appid=10000&videoUrl=",
     "http://103.236.55.163:6565/api/index?parsesId=3&appid=10000&videoUrl=",
@@ -3226,15 +3235,16 @@ async function resolveParse(pageUrl) {
     for (let attempt = 0; attempt < PARSE_ATTEMPTS; attempt++) {
       const remain = parseDeadline - Date.now();
       if (remain < 300) break;
-      const started = Date.now();
       const timeout = Math.max(300, Math.min(PARSE_TIMEOUT, remain));
-      const r = await fetchParseOnce(base, pageUrl, timeout);
-      if (r) {
-        writeParseCache(pageUrl, r);
-        return r;
+      const res = await fetchParseOnce(base, pageUrl, timeout);
+      if (res.ok) {
+        writeParseCache(pageUrl, res.result);
+        return res.result;
       }
-      // 本次已耗时较长：不再重试同一接口，留时间给备用接口/兜底
-      if (Date.now() - started > 2000) break;
+      // 超时/明确失败（code 非 200、bad url、HTTP 错误、空响应）不重试同一接口，立即换备用接口/兜底
+      if (res.reason === "timeout" || res.reason === "api_fail" || res.reason === "bad_url" || res.reason === "http" || res.reason === "empty") break;
+      // 仅对非超时的瞬时异常（网络抖动/响应解析异常）尝试重试，且剩余预算需足够
+      if (parseDeadline - Date.now() < 600) break;
     }
     if (parseDeadline - Date.now() < 300) break;
   }
@@ -3247,9 +3257,9 @@ async function resolveParse(pageUrl) {
       return r;
     }
   }
-  // 热门源标题兜底（覆盖剧集/电影/少儿/综艺等，实测直链可播）
-  if (fallbackEnd - Date.now() >= 500) {
-    const hotDeadline = Math.min(fallbackEnd, Date.now() + HOT_FALLBACK_BUDGET);
+  // 热门源标题兜底（覆盖剧集/电影/少儿/综艺等，实测直链可播）；不再预留末尾未使用的 OFFICIAL_RESERVE，兜底可用满 10s 总预算
+  if (deadline - Date.now() >= 500) {
+    const hotDeadline = Math.min(deadline, Date.now() + HOT_FALLBACK_BUDGET);
     const r = await resolveHotFallback(pageUrl, hotDeadline);
     if (r) {
       writeParseCache(pageUrl, r);
@@ -3257,8 +3267,8 @@ async function resolveParse(pageUrl) {
     }
   }
   // 第三方 JSON 解析备用
-  if (fallbackEnd - Date.now() >= 500) {
-    const macDeadline = Math.min(fallbackEnd, Date.now() + MACCMS_FALLBACK_BUDGET);
+  if (deadline - Date.now() >= 500) {
+    const macDeadline = Math.min(deadline, Date.now() + MACCMS_FALLBACK_BUDGET);
     const r = await resolveMaccms(pageUrl, macDeadline);
     if (r) {
       writeParseCache(pageUrl, r);

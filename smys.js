@@ -606,11 +606,13 @@ function isMediaUrl(url) {
 
 function lineRank(type) {
   const t = String(type || "").toLowerCase();
+  // 实测起播（m3u8 + 首分片 TTFB）：xigua 最快，其次 lz，再次 ff；其它 m3u8/mp4 后置，避免新慢线插队
   if (t.indexOf("xigua") !== -1) return 0;
-  if (t === "lzm3u8" || t === "ffm3u8") return 2;
-  if (t.indexOf("m3u8") !== -1) return 1;
-  if (t.indexOf("mp4") !== -1) return 3;
-  return 4;
+  if (t === "lzm3u8" || t.indexOf("lz") === 0) return 1;
+  if (t === "ffm3u8") return 2;
+  if (t.indexOf("m3u8") !== -1) return 3;
+  if (t.indexOf("mp4") !== -1) return 4;
+  return 5;
 }
 
 function sanitizeEpName(name) {
@@ -620,6 +622,7 @@ function sanitizeEpName(name) {
 
 function pickDirectLines(videoList) {
   const groups = [];
+  const seen = {};
   const arr = Array.isArray(videoList) ? videoList : [];
   for (let idx = 0; idx < arr.length; idx++) {
     const g = arr[idx];
@@ -638,8 +641,12 @@ function pickDirectLines(videoList) {
       eps.push(nm + "$" + u);
     }
     if (!eps.length) continue;
+    const gtype = type || ("line" + idx);
+    const dk = gtype.toLowerCase() + "|" + eps.join("#");
+    if (seen[dk]) continue;
+    seen[dk] = 1;
     groups.push({
-      type: type || ("line" + idx),
+      type: gtype,
       rank: lineRank(type),
       idx: idx,
       eps: eps,
@@ -653,6 +660,7 @@ function pickDirectLines(videoList) {
 // 每集地址为可被 playerContent 识别为 parse:1 的页面 URL（忽略非 http 的占位值如 co_xxx）
 function pickWebLines(videoList) {
   const groups = [];
+  const seen = {};
   const arr = Array.isArray(videoList) ? videoList : [];
   for (let idx = 0; idx < arr.length; idx++) {
     const g = arr[idx];
@@ -671,8 +679,12 @@ function pickWebLines(videoList) {
       eps.push(nm + "$" + u);
     }
     if (!eps.length) continue;
+    const gtype = type || ("web" + idx);
+    const dk = gtype.toLowerCase() + "|" + eps.join("#");
+    if (seen[dk]) continue;
+    seen[dk] = 1;
     groups.push({
-      type: type || ("web" + idx),
+      type: gtype,
       idx: idx,
       eps: eps,
     });
@@ -683,6 +695,7 @@ function pickWebLines(videoList) {
 // 保留全部线路（含网页线路与 APP 私有 token 线路），供扩展源按原样交给自定义解析器
 function pickAllLines(videoList) {
   const groups = [];
+  const seen = {};
   const arr = Array.isArray(videoList) ? videoList : [];
   for (let idx = 0; idx < arr.length; idx++) {
     const g = arr[idx];
@@ -699,7 +712,11 @@ function pickAllLines(videoList) {
       eps.push(nm + "$" + u);
     }
     if (!eps.length) continue;
-    groups.push({type: type || ("line" + idx), idx: idx, eps: eps});
+    const gtype = type || ("line" + idx);
+    const dk = gtype.toLowerCase() + "|" + eps.join("#");
+    if (seen[dk]) continue;
+    seen[dk] = 1;
+    groups.push({type: gtype, idx: idx, eps: eps});
   }
   return groups;
 }
