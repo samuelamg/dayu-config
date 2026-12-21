@@ -792,17 +792,20 @@ export default class SmysSpider extends Spider {
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
 
     const classes = ["movie", "tvplay", "duanju"];
+    const HOME_PER_CLASS = 10;
     const results = await Promise.all(classes.map((c) => this.categoryContent(c, "1", false, {}).catch(() => null)));
     const seen = {};
     const list = [];
     for (let i = 0; i < results.length; i++) {
       const r = results[i];
       if (!r || !Array.isArray(r.list)) continue;
-      for (let j = 0; j < r.list.length; j++) {
+      let added = 0;
+      for (let j = 0; j < r.list.length && added < HOME_PER_CLASS; j++) {
         const item = r.list[j];
         if (!item || !item.vod_id || seen[item.vod_id]) continue;
         seen[item.vod_id] = 1;
         list.push(item);
+        added++;
       }
     }
     const out = {list: list};

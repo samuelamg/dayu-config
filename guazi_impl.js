@@ -132,22 +132,27 @@ async function post(path, obj) {
 }
 
 const CACHE_TTL = 5 * 60 * 1000;
+const HOME_CACHE_TTL = 10 * 60 * 1000;
+const DETAIL_CACHE_TTL = 30 * 60 * 1000;
 const cacheMem = {};
 
-function cacheGet(key) {
+// 缓存读写支持按 key 指定 TTL：未传时默认 5 分钟；兼容旧版 {t, d} 缓存（无 ttl 字段）
+function cacheGet(key, ttl) {
+  const maxAge = (typeof ttl === "number" && ttl > 0) ? ttl : CACHE_TTL;
   try {
     if (typeof local !== "undefined") {
       const v = local.get(key);
-      if (v && v.t && Date.now() - v.t < CACHE_TTL) return v.d;
+      if (v && v.t && Date.now() - v.t < maxAge) return v.d;
     }
   } catch (e) {}
   const m = cacheMem[key];
-  if (m && Date.now() - m.t < CACHE_TTL) return m.d;
+  if (m && Date.now() - m.t < maxAge) return m.d;
   return null;
 }
 
-function cacheSet(key, d) {
+function cacheSet(key, d, ttl) {
   const v = {t: Date.now(), d};
+  if (typeof ttl === "number" && ttl > 0) v.ttl = ttl;
   cacheMem[key] = v;
   try {
     if (typeof local !== "undefined") local.set(key, v);
@@ -318,12 +323,12 @@ export function __jsEvalReturn() {
       return JSON.stringify({class: CATS, filters: buildGuaziFilters(cond)});
     },
     async homeVod() {
-      const cached = cacheGet("g_home");
+      const cached = cacheGet("g_home", HOME_CACHE_TTL);
       if (cached) return cached;
       const r = await post("/H5/Category/GetChoiceList", {pid: "1", pageSize: 24, page: 1});
       const list = (r && r.list || []).map(vod);
       const out = JSON.stringify({list});
-      if (list.length) cacheSet("g_home", out);
+      if (list.length) cacheSet("g_home", out, HOME_CACHE_TTL);
       return out;
     },
     async category(tid, pg, filter, extend) {
@@ -385,7 +390,7 @@ export function __jsEvalReturn() {
     },
     async detail(id) {
       const ck = "g_detail_" + id;
-      const cached = cacheGet(ck);
+      const cached = cacheGet(ck, DETAIL_CACHE_TTL);
       if (cached) return cached;
       const [info, pl] = await Promise.all([
         post("/H5/Resource/GetVodInfo", {vod_id: String(id)}),
@@ -418,7 +423,7 @@ export function __jsEvalReturn() {
         vod_play_url: playUrl,
       };
       const out = JSON.stringify({list: [v]});
-      if (v.vod_name || playUrl) cacheSet(ck, out);
+      if (v.vod_name || playUrl) cacheSet(ck, out, DETAIL_CACHE_TTL);
       return out;
     },
     async play(flag, id, flags) {

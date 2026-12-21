@@ -1652,16 +1652,33 @@ export default class MgtvSpider extends Spider {
   }
 
   async searchContent(key, quick, pg) {
-    const pn = parseInt(pg || "1", 10) || 1;
+    const pn = Math.max(1, parseInt(pg || "1", 10) || 1);
     const sk = mgtvSearchCacheKey(key, pn);
     const cached = mgtvCacheGet(sk, SEARCH_CACHE_TTL);
-    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
-    const url = "https://mobileso.bz.mgtv.com/msite/search/v2?q=" + encodeURIComponent(key) + "&pn=" + pn + "&pc=10";
+    if (cached && Array.isArray(cached.list) && cached.list.length) {
+      const hit = Object.assign({}, cached);
+      if (typeof hit.page !== "number") hit.page = pn;
+      if (typeof hit.pagecount !== "number") hit.pagecount = 1;
+      return hit;
+    }
+    // 移动搜索接口每页 10 条（pc=10）；热门源 /v3/home/search 实测每页 12 条且支持 page 翻页，均无总数
+    const MGTV_SEARCH_PAGE_SIZE = 10;
+    const HOT_SEARCH_PAGE_SIZE = 12;
+    const url = "https://mobileso.bz.mgtv.com/msite/search/v2?q=" + encodeURIComponent(key) + "&pn=" + pn + "&pc=" + MGTV_SEARCH_PAGE_SIZE;
     const html = await getText(url, {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"});
     const j = parseJson(html);
     const list = [];
     const seen = new Set();
+    let rawCount = 0;
+    let upstreamTotal = 0;
+    const pickTotal = (o) => {
+      if (!o) return 0;
+      const v = Number(o.total != null ? o.total : (o.totalNum != null ? o.totalNum : o.totalCount));
+      return isFinite(v) && v > 0 ? v : 0;
+    };
     if (j && j.data && Array.isArray(j.data.contents)) {
+      rawCount = j.data.contents.filter((c) => c && c.type === "media").length;
+      upstreamTotal = pickTotal(j.data);
       j.data.contents.forEach((c) => {
         if (!c || c.type !== "media" || !Array.isArray(c.data) || !c.data[0]) return;
         const item = c.data[0];
@@ -1679,10 +1696,14 @@ export default class MgtvSpider extends Spider {
         });
       });
     }
-    // 芒果搜索接口 403 时回退热门源
+    let usedHot = false;
+    // 芒果搜索接口 403/无结果时回退热门源
     if (!list.length) {
+      usedHot = true;
       const s = await hotPost("/v3/home/search", {keyword: key, page: String(pn)});
       const arr = (s && s.data && s.data.list) || [];
+      rawCount = arr.length;
+      upstreamTotal = pickTotal(s && s.data);
       arr.forEach((it) => {
         if (!it || !it.vod_id) return;
         const name = String(it.vod_name || "").replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim();
@@ -1700,7 +1721,12 @@ export default class MgtvSpider extends Spider {
         });
       });
     }
-    const result = {list, page: pn};
+    const pageSize = usedHot ? HOT_SEARCH_PAGE_SIZE : MGTV_SEARCH_PAGE_SIZE;
+    const pagecount = upstreamTotal > 0
+      ? Math.max(1, Math.ceil(upstreamTotal / pageSize))
+      : (rawCount >= pageSize ? pn + 1 : pn);
+    const result = {list, page: pn, pagecount};
+    if (upstreamTotal > 0) result.total = upstreamTotal;
     // 只缓存成功且过滤后非空的结果；空结果/异常不缓存
     if (list.length) {
       mgtvCacheSet(sk, result);

@@ -3,7 +3,7 @@
 let t="";
 const EXCLUDE_TYPES=new Set(["泰剧","日剧","美剧","台剧"]);
 const HEADERS={"User-Agent":"okhttp-okgo/jeasonlzy",Connection:"Keep-Alive","Accept-Language":"zh-CN,zh;q=0.8"};
-const RB_TTL=300000,RB_CLASS_TTL=600000,RB_HOME_TTL=600000;
+const RB_TTL=300000,RB_CLASS_TTL=600000,RB_HOME_TTL=600000,RB_DETAIL_TTL=1800000;
 
 function rbHash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(36)}
 function rbKey(kind,id){return "rb_"+kind+"_"+rbHash(String(t))+"_"+(id||"")}
@@ -139,7 +139,7 @@ async function search(keyword,quick,pg=1){
 }
 
 async function detail(vodId){
-  const _k=rbKey("detail",encodeURIComponent(String(vodId))),_c=rbGet(_k,RB_TTL);
+  const _k=rbKey("detail",encodeURIComponent(String(vodId))),_c=rbGet(_k,RB_DETAIL_TTL);
   if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);
   if(!t)return JSON.stringify({list:[]});
   const r=await req(`${t}/v3/home/vod_details`,{method:"post",data:rbSign({vod_id:vodId.toString()}),postType:"form",headers:HEADERS});
@@ -168,7 +168,7 @@ async function detail(vodId){
     type_name:n.vod_class
   };
   const _out={list:[vod]};
-  if(vod.vod_id&&vod.vod_play_url)rbSet(_k,_out);
+  if(vod.vod_id&&vod.vod_play_url)rbSet(_k,_out,RB_DETAIL_TTL);
   return JSON.stringify(_out);
 }
 

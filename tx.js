@@ -3584,9 +3584,16 @@ export default class TxSpider extends Spider {
   }
 
   async searchContent(key, quick, pg) {
-    const sk = txSearchCacheKey(key, pg);
+    const pn = Math.max(1, parseInt(pg || "1", 10) || 1);
+    const sk = txSearchCacheKey(key, pn);
     const cached = txCacheGet(sk, SEARCH_CACHE_TTL);
-    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
+    if (cached && Array.isArray(cached.list) && cached.list.length) {
+      const hit = Object.assign({}, cached);
+      if (typeof hit.page !== "number") hit.page = pn;
+      if (typeof hit.pagecount !== "number") hit.pagecount = 1;
+      return hit;
+    }
+    const TX_SEARCH_PAGE_SIZE = 30;
     const body = {
       version: "25042201",
       clientType: 1,
@@ -3594,9 +3601,10 @@ export default class TxSpider extends Spider {
       uuid: "B1E50847-D25F-4C4B-BBA0-36F0093487F6",
       retry: 0,
       query: key,
-      pagenum: 0,
+      // 实测腾讯搜索 pagenum 从 0 开始（0=第 1 页），返回 normalList.totalNum
+      pagenum: pn - 1,
       isPrefetch: true,
-      pagesize: 30,
+      pagesize: TX_SEARCH_PAGE_SIZE,
       queryFrom: 0,
       searchDatakey: "",
       transInfo: "",
@@ -3632,9 +3640,19 @@ export default class TxSpider extends Spider {
         out.push({vod_id: String(id), vod_name: title, vod_pic: vi.imgUrl || "", vod_remarks: vi.secondLine || ""});
       });
     };
+    const nl = d.normalList || {};
+    let rawCount = Array.isArray(nl.itemList) ? nl.itemList.length : 0;
+    (d.areaBoxList || []).forEach((box) => {
+      if (box && Array.isArray(box.itemList)) rawCount += box.itemList.length;
+    });
     if (d.normalList) handle(d.normalList.itemList);
-    (d.areaBoxList || []).forEach((box) => handle(box.itemList));
-    const result = {list: out, page: 1};
+    (d.areaBoxList || []).forEach((box) => handle(box && box.itemList));
+    // 上游有总数（normalList.totalNum）时用总数推导 pagecount/total；否则按当前页原始结果是否满页推导
+    const totalRaw = Number(nl.totalNum != null ? nl.totalNum : d.totalNum);
+    const hasTotal = isFinite(totalRaw) && totalRaw > 0;
+    const pagecount = hasTotal ? Math.max(1, Math.ceil(totalRaw / TX_SEARCH_PAGE_SIZE)) : (rawCount >= TX_SEARCH_PAGE_SIZE ? pn + 1 : pn);
+    const result = {list: out, page: pn, pagecount};
+    if (hasTotal) result.total = totalRaw;
     // 只缓存成功且过滤后非空的结果；空结果/异常不缓存
     if (out.length) {
       txCacheSet(sk, result);
