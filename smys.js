@@ -622,7 +622,6 @@ function sanitizeEpName(name) {
 
 function pickDirectLines(videoList) {
   const groups = [];
-  const seen = {};
   const arr = Array.isArray(videoList) ? videoList : [];
   for (let idx = 0; idx < arr.length; idx++) {
     const g = arr[idx];
@@ -642,9 +641,6 @@ function pickDirectLines(videoList) {
     }
     if (!eps.length) continue;
     const gtype = type || ("line" + idx);
-    const dk = gtype.toLowerCase() + "|" + eps.join("#");
-    if (seen[dk]) continue;
-    seen[dk] = 1;
     groups.push({
       type: gtype,
       rank: lineRank(type),
@@ -660,7 +656,6 @@ function pickDirectLines(videoList) {
 // 每集地址为可被 playerContent 识别为 parse:1 的页面 URL（忽略非 http 的占位值如 co_xxx）
 function pickWebLines(videoList) {
   const groups = [];
-  const seen = {};
   const arr = Array.isArray(videoList) ? videoList : [];
   for (let idx = 0; idx < arr.length; idx++) {
     const g = arr[idx];
@@ -680,9 +675,6 @@ function pickWebLines(videoList) {
     }
     if (!eps.length) continue;
     const gtype = type || ("web" + idx);
-    const dk = gtype.toLowerCase() + "|" + eps.join("#");
-    if (seen[dk]) continue;
-    seen[dk] = 1;
     groups.push({
       type: gtype,
       idx: idx,
@@ -695,7 +687,6 @@ function pickWebLines(videoList) {
 // 保留全部线路（含网页线路与 APP 私有 token 线路），供扩展源按原样交给自定义解析器
 function pickAllLines(videoList) {
   const groups = [];
-  const seen = {};
   const arr = Array.isArray(videoList) ? videoList : [];
   for (let idx = 0; idx < arr.length; idx++) {
     const g = arr[idx];
@@ -713,9 +704,6 @@ function pickAllLines(videoList) {
     }
     if (!eps.length) continue;
     const gtype = type || ("line" + idx);
-    const dk = gtype.toLowerCase() + "|" + eps.join("#");
-    if (seen[dk]) continue;
-    seen[dk] = 1;
     groups.push({type: gtype, idx: idx, eps: eps});
   }
   return groups;

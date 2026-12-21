@@ -153,13 +153,13 @@ async function search(keyword,quick,pg=1){
 }
 
 // 线路实测（2026-12-22）：lz 12/12 可播约 341ms、bf 8/8 约 407ms、ff 4/12（频繁 8s 超时）、nby 为非直链 token 依赖解析器；
-// 仅按实测重排，保留全部线路并保持 vod_play_from 与 vod_play_url 成对同步：lz -> bf -> ff -> 其他 -> nby
+// 仅按实测重排，保留全部线路并保持 vod_play_from 与 vod_play_url 成对同步：lz -> bf -> nby -> 其他 -> ff
 function rbLineRank(row){
   const s=((row&&(row.flag||""))+" "+(row&&(row.name||row.title||""))).toLowerCase();
   if(/(^|[^a-z])lz([^a-z]|$)/.test(s))return 0;
   if(/(^|[^a-z])bf([^a-z]|$)/.test(s))return 1;
-  if(/(^|[^a-z])ff([^a-z]|$)/.test(s))return 2;
-  if(/nby/.test(s))return 9;
+  if(/nby/.test(s))return 2;
+  if(/(^|[^a-z])ff([^a-z]|$)/.test(s))return 9;
   return 5;
 }
 function rbSortPlayRows(rows){
