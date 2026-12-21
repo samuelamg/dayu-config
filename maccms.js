@@ -231,6 +231,7 @@ export default class MaccmsSpider extends Spider {
     this.timeout = BASE_TIMEOUT;
     this.retry = BASE_RETRY;
     this.budget = TOTAL_BUDGET;
+    this.searchTimeout = 0;
   }
 
   init(ext) {
@@ -238,11 +239,13 @@ export default class MaccmsSpider extends Spider {
     let pTimeout;
     let pRetry;
     let pBudget;
+    let pSearchTimeout;
     const takeObj = (o) => {
       raw = String(o.base || o.api || o.ext || "");
       pTimeout = o.timeout;
       pRetry = o.retry;
       pBudget = o.budget;
+      pSearchTimeout = o.search_timeout;
     };
     if (typeof ext === "string") {
       let s = ext.trim();
@@ -273,6 +276,7 @@ export default class MaccmsSpider extends Spider {
             if (k === "timeout") pTimeout = v;
             else if (k === "retry") pRetry = v;
             else if (k === "budget") pBudget = v;
+            else if (k === "search_timeout") pSearchTimeout = v;
             return;
           }
         }
@@ -292,6 +296,7 @@ export default class MaccmsSpider extends Spider {
     this.timeout = intParam(pTimeout, BASE_TIMEOUT, PARAM_LIMITS.timeout[0], PARAM_LIMITS.timeout[1]);
     this.retry = intParam(pRetry, BASE_RETRY, PARAM_LIMITS.retry[0], PARAM_LIMITS.retry[1]);
     this.budget = intParam(pBudget, TOTAL_BUDGET, PARAM_LIMITS.budget[0], PARAM_LIMITS.budget[1]);
+    this.searchTimeout = pSearchTimeout !== undefined ? intParam(pSearchTimeout, this.timeout, PARAM_LIMITS.timeout[0], PARAM_LIMITS.timeout[1]) : 0;
     // 单 base 保持原有 tag；多 base 用整条 baseList 生成独立 tag
     this.tag = list.length <= 1 ? strHash(this.baseKey) : strHash(list.join("|"));
   }
@@ -304,11 +309,11 @@ export default class MaccmsSpider extends Spider {
     return "mc_idx_" + this.tag;
   }
 
-  async fetchJson(params) {
+  async fetchJson(params, timeoutOverride) {
     const list = this.baseList && this.baseList.length ? this.baseList : (this.base ? [this.base] : []);
     if (!list.length) return null;
     // 实例级配置（init 未设置时回退全局默认）
-    const reqTimeout = Number.isFinite(this.timeout) ? this.timeout : BASE_TIMEOUT;
+    const reqTimeout = Number.isFinite(timeoutOverride) ? timeoutOverride : (Number.isFinite(this.timeout) ? this.timeout : BASE_TIMEOUT);
     const reqRetry = Number.isFinite(this.retry) ? this.retry : BASE_RETRY;
     const budget = Number.isFinite(this.budget) ? this.budget : TOTAL_BUDGET;
     // 从上次成功的 base 开始，失败时依次降级到后面的地址
@@ -443,7 +448,7 @@ export default class MaccmsSpider extends Spider {
       const fl = cached.list.filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
       if (fl.length) return Object.assign({}, cached, {list: fl});
     }
-    const j = await this.fetchJson({ac: "detail", wd: keyword, pg: page});
+    const j = await this.fetchJson({ac: "detail", wd: keyword, pg: page}, this.searchTimeout > 0 ? this.searchTimeout : undefined);
     const list = mapList(j).filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
     const out = {list, page, pagecount: 1, limit: list.length || 20, total: list.length};
     if (list.length) cacheSet(ck, out, CACHE_TTL, this._cacheIndexKey());

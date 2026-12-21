@@ -15,6 +15,7 @@ const DETAIL_CACHE_TTL = 30 * 60 * 1000;
 const FILTER_CACHE_TTL = 24 * 60 * 60 * 1000;
 const CACHE_MAX_KEYS = 200;
 const REQ_TIMEOUT = 12000;
+const SEARCH_TIMEOUT = 5500;
 // 统一搜索标题规范化：去掉 HTML 标签/实体、空白与中英文标点后小写比较
 function normSearchText(s) {
   return String(s || "")
@@ -679,11 +680,39 @@ function pickWebLines(videoList) {
   return groups;
 }
 
+// 保留全部线路（含网页线路与 APP 私有 token 线路），供扩展源按原样交给自定义解析器
+function pickAllLines(videoList) {
+  const groups = [];
+  const arr = Array.isArray(videoList) ? videoList : [];
+  for (let idx = 0; idx < arr.length; idx++) {
+    const g = arr[idx];
+    if (!g || typeof g !== "object") continue;
+    const type = String(g.type || "").trim();
+    const items = Array.isArray(g.list) ? g.list : (Array.isArray(g.urls) ? g.urls : []);
+    const eps = [];
+    for (let i = 0; i < items.length; i++) {
+      const ep = items[i];
+      if (!ep) continue;
+      const u = String(ep.url != null ? ep.url : (ep.link != null ? ep.link : "")).trim();
+      if (!u) continue;
+      const nm = sanitizeEpName(ep.title != null ? ep.title : (ep.name != null ? ep.name : String(eps.length + 1)));
+      eps.push(nm + "$" + u);
+    }
+    if (!eps.length) continue;
+    groups.push({type: type || ("line" + idx), idx: idx, eps: eps});
+  }
+  return groups;
+}
+
 export default class SmysSpider extends Spider {
   constructor() {
     super();
     this.base = DEFAULT_BASE;
     this.baseHost = DEFAULT_BASE_HOST;
+    this.auth = AUTH;
+    this.os = OS;
+    this.apiUa = API_UA;
+    this.keepAllLines = false;
     this.tag = strHash(this.base + "|" + this.baseHost);
   }
 
@@ -702,6 +731,10 @@ export default class SmysSpider extends Spider {
       if (typeof b === "string" && /^https?:\/\//i.test(b.trim())) base = b.trim();
       const h = e.base_host || e.baseHost || e.host_name || e.hostName;
       if (typeof h === "string" && h.trim()) host = h.trim().replace(/^\/+|\/+$/g, "");
+      if (typeof e.auth === "string" && e.auth.trim()) this.auth = e.auth.trim();
+      if (e.os !== undefined && e.os !== null && String(e.os).trim() !== "") this.os = String(e.os).trim();
+      if (typeof e.api_ua === "string" && e.api_ua.trim()) this.apiUa = e.api_ua.trim();
+      this.keepAllLines = e.keep_all_lines === true || e.keep_all_lines === 1 || e.keep_all_lines === "1";
     }
     base = base.trim().replace(/\/+$/, "") + "/";
     this.base = base;
@@ -709,7 +742,7 @@ export default class SmysSpider extends Spider {
     this.tag = strHash(this.base + "|" + this.baseHost);
   }
 
-  async _request(path, withData) {
+  async _request(path, withData, timeoutOverride) {
     const t = String(Math.floor(Date.now() / 1000));
     const parts = [];
     if (withData !== false) {
@@ -718,19 +751,19 @@ export default class SmysSpider extends Spider {
     }
     parts.push("time=" + t);
     parts.push("key=" + timeKeyParam(t));
-    parts.push("os=" + OS);
+    parts.push("os=" + (this.os || OS));
     const url = this.base + "api.php/" + this.baseHost + "/" + path;
     let res = null;
     try {
       res = await net.req(url, {
         method: "post",
         headers: {
-          "Authorization": AUTH,
+          "Authorization": this.auth || AUTH,
           "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": API_UA,
+          "User-Agent": this.apiUa || API_UA,
         },
         body: parts.join("&"),
-        timeout: REQ_TIMEOUT,
+        timeout: Number.isFinite(timeoutOverride) ? timeoutOverride : REQ_TIMEOUT,
       });
     } catch (e) {
       return null;
@@ -873,7 +906,7 @@ export default class SmysSpider extends Spider {
     }
 
     const path = "vod/?ac=list&zm=" + encodeURIComponent(kw) + "&page=" + page;
-    const j = await this._request(path, true).catch(() => null);
+    const j = await this._request(path, true, SEARCH_TIMEOUT).catch(() => null);
     if (!j || typeof j !== "object") return {list: [], page: page, pagecount: 0, total: 0, limit: 0};
     if (j.code != null && Number(j.code) !== 200) return {list: [], page: page, pagecount: 0, total: 0, limit: 0};
     const rawList = Array.isArray(j.data) ? j.data : (Array.isArray(j.list) ? j.list : []);
@@ -921,9 +954,14 @@ export default class SmysSpider extends Spider {
     const name = d.title != null ? d.title : (d.vod_name != null ? d.vod_name : "");
     if (name === "" || name == null) return {list: []};
 
-    // 正常只输出直链媒体线路；仅当直链为空时回退网页线路（parse:1 页面地址）
-    let groups = pickDirectLines(d.video_list);
-    if (!groups.length) groups = pickWebLines(d.video_list);
+    let groups;
+    if (this.keepAllLines) {
+      groups = pickAllLines(d.video_list);
+    } else {
+      // 正常只输出直链媒体线路；仅当直链为空时回退网页线路（parse:1 页面地址）
+      groups = pickDirectLines(d.video_list);
+      if (!groups.length) groups = pickWebLines(d.video_list);
+    }
     const froms = [];
     const plays = [];
     const seenFlags = {};

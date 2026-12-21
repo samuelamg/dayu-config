@@ -108,17 +108,22 @@ function aesDec(hex) {
 const POST_TIMEOUT = 10000;
 const POST_BUDGET = 19000;
 const POST_MIN_ATTEMPT = 500;
+const SEARCH_TIMEOUT = 5500;
+const SEARCH_BUDGET = 6000;
 
-async function post(path, obj) {
-  const deadline = Date.now() + POST_BUDGET;
-  for (let attempt = 0; attempt < 2; attempt++) {
+async function post(path, obj, opts) {
+  const reqTimeout = opts && opts.timeout > 0 ? opts.timeout : POST_TIMEOUT;
+  const budget = opts && opts.budget > 0 ? opts.budget : POST_BUDGET;
+  const maxAttempts = opts && opts.attempts > 0 ? opts.attempts : 2;
+  const deadline = Date.now() + budget;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const remain = deadline - Date.now();
     if (remain < POST_MIN_ATTEMPT) break;
     const res = await req(HOST + path, {
       method: "post",
       body: JSON.stringify({params: aesEnc(obj)}),
       headers: {"User-Agent": UA, "Content-Type": "application/json"},
-      timeout: Math.min(POST_TIMEOUT, remain),
+      timeout: Math.min(reqTimeout, remain),
     });
     if (!res || !res.content) continue;
     let j;
@@ -381,7 +386,7 @@ export function __jsEvalReturn() {
       const r = await post("/H5/Search/GetConditionList", {
         tid: 0, area: 0, year: 0, sort: "d_id",
         keywords: key, page, pageSize: SEARCH_PAGE_SIZE,
-      });
+      }, {timeout: SEARCH_TIMEOUT, budget: SEARCH_BUDGET, attempts: 1});
       const rawList = (r && Array.isArray(r.list)) ? r.list : [];
       const list = rawList
         .map(searchVod)
