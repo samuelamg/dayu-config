@@ -30,10 +30,10 @@ function pickStream(streams) {
 }
 
 const MGTV_OK_CODES = {"0": 1, "200": 1};
-// 播放解析请求超时/总预算与成功结果短时缓存（TTL 3 分钟，m3u8 可能过期故保守）
+// 播放解析请求超时/总预算与成功结果短时缓存（TTL 10 分钟，失败结果不缓存）
 const PARSE_TIMEOUT = 6500;
 const PARSE_TOTAL_BUDGET = 8000;
-const PARSE_CACHE_TTL = 180000;
+const PARSE_CACHE_TTL = 600000;
 const PLAY_CACHE_PREFIX = "mgtv_play_";
 
 // 明确业务错误（如 40005 地区限制）：返回 true，调用方不重试直接回退热门源
@@ -78,7 +78,7 @@ function isPlayableUrl(u) {
   return true;
 }
 
-// 缓存 key 用 pageUrl；只缓存成功且校验通过的直链，TTL 3 分钟
+// 缓存 key 用 pageUrl；只缓存成功且校验通过的直链，TTL 10 分钟
 function playCacheKey(pageUrl) {
   return PLAY_CACHE_PREFIX + pageUrl;
 }
@@ -1223,9 +1223,11 @@ async function resolveHotPlay(id) {
   return null;
 }
 
-// 首页 10 分钟、分类/详情 5 分钟缓存：只缓存成功且非空结果；读写异常忽略不影响原逻辑
+// 首页 10 分钟、分类 5 分钟、详情 30 分钟、搜索 5 分钟缓存：只缓存成功且非空结果；读写异常忽略不影响原逻辑
 const LIST_CACHE_TTL = 300000;
 const HOME_CACHE_TTL = 600000;
+const DETAIL_CACHE_TTL = 30 * 60 * 1000;
+const SEARCH_CACHE_TTL = 300000;
 const MGTV_HOME_CACHE_KEY = "mgtv_home_v1";
 
 // mgtv_titles 剧集 URL→片名映射上限：超出按 Object.keys 顺序淘汰最旧条目（读取方逻辑不变）
@@ -1258,7 +1260,7 @@ function mgtvCacheSet(key, data) {
   } catch (e) {}
 }
 
-// 详情缓存索引：限制详情 key 数量并清理过期条目（TTL 与列表缓存一致），读写异常忽略
+// 详情缓存索引：限制详情 key 数量并清理过期条目（TTL 与详情缓存一致，30 分钟），读写异常忽略
 const MGTV_DETAIL_IDX_KEY = "mgtv_detail_idx";
 const MGTV_DETAIL_CACHE_INDEX_LIMIT = 200;
 
@@ -1285,7 +1287,7 @@ function mgtvPruneDetailCache(key) {
     if (key) idx[key] = now;
     const fresh = {};
     Object.keys(idx).forEach((k) => {
-      if (now - idx[k] > LIST_CACHE_TTL) {
+      if (now - idx[k] > DETAIL_CACHE_TTL) {
         try { local.delete(k); } catch (e) {}
       } else {
         fresh[k] = idx[k];
@@ -1348,6 +1350,59 @@ function mgtvPruneCatCache(key) {
   } catch (e) {}
 }
 
+// 搜索缓存索引：独立前缀 mgtv_search_，限制条数并按 5 分钟 TTL 清理过期条目，避免 local 无限增长
+const MGTV_SEARCH_IDX_KEY = "mgtv_search_idx";
+const MGTV_SEARCH_CACHE_INDEX_LIMIT = 200;
+
+function mgtvReadSearchIdx() {
+  try {
+    const raw = local.get(MGTV_SEARCH_IDX_KEY);
+    if (!raw) return {};
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    const out = {};
+    Object.keys(o).forEach((k) => {
+      if (typeof o[k] === "number" && isFinite(o[k])) out[k] = o[k];
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function mgtvPruneSearchCache(key) {
+  try {
+    const now = Date.now();
+    const idx = mgtvReadSearchIdx();
+    if (key) idx[key] = now;
+    const fresh = {};
+    Object.keys(idx).forEach((k) => {
+      if (now - idx[k] > SEARCH_CACHE_TTL) {
+        try { local.delete(k); } catch (e) {}
+      } else {
+        fresh[k] = idx[k];
+      }
+    });
+    const keys = Object.keys(fresh);
+    if (keys.length > MGTV_SEARCH_CACHE_INDEX_LIMIT) {
+      keys.sort((a, b) => fresh[a] - fresh[b]);
+      keys.slice(0, keys.length - MGTV_SEARCH_CACHE_INDEX_LIMIT).forEach((k) => {
+        delete fresh[k];
+        try { local.delete(k); } catch (e) {}
+      });
+    }
+    try { local.set(MGTV_SEARCH_IDX_KEY, JSON.stringify(fresh)); } catch (e) {}
+  } catch (e) {}
+}
+
+// 搜索缓存 key：规范化关键词 + 页码 + hash，独立前缀 mgtv_search_，避免特殊字符/超长 key 碰撞
+function mgtvSearchCacheKey(keyword, pn) {
+  const nk = normSearchText(String(keyword == null ? "" : keyword));
+  const page = String(pn);
+  const safe = nk.replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 32) || "k";
+  return "mgtv_search_" + safe + "_" + page + "_" + mgtvStrHash(nk + "|" + page);
+}
+
 function mgtvFilterKey(extend) {
   const e = (extend && typeof extend === "object") ? extend : {};
   return Object.keys(e).sort().map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(String(e[k] === undefined || e[k] === null ? "" : e[k]))).join("&");
@@ -1359,7 +1414,7 @@ function mgtvCatCacheKey(tid, pn, extend) {
   return "mgtv_cat_" + safeTid + "_" + pn + "_" + mgtvStrHash(String(tid) + "|" + pn + "|" + fk);
 }
 
-// 详情缓存 key（普通详情与 hot: 详情都走这里，TTL 与首页/分类共用 5 分钟）
+// 详情缓存 key（普通详情与 hot: 详情都走这里，TTL 30 分钟）
 function mgtvDetailCacheKey(id) {
   const s = String(id == null ? "" : id);
   const safe = s.replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 48);
@@ -1455,7 +1510,7 @@ export default class MgtvSpider extends Spider {
   async detailContent(ids) {
     const id = String(ids[0] || "");
     const ck = mgtvDetailCacheKey(id);
-    const cached = mgtvCacheGet(ck);
+    const cached = mgtvCacheGet(ck, DETAIL_CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     let out;
     if (id.indexOf("hot:") === 0) {
@@ -1598,6 +1653,9 @@ export default class MgtvSpider extends Spider {
 
   async searchContent(key, quick, pg) {
     const pn = parseInt(pg || "1", 10) || 1;
+    const sk = mgtvSearchCacheKey(key, pn);
+    const cached = mgtvCacheGet(sk, SEARCH_CACHE_TTL);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const url = "https://mobileso.bz.mgtv.com/msite/search/v2?q=" + encodeURIComponent(key) + "&pn=" + pn + "&pc=10";
     const html = await getText(url, {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"});
     const j = parseJson(html);
@@ -1642,7 +1700,13 @@ export default class MgtvSpider extends Spider {
         });
       });
     }
-    return {list, page: pn};
+    const result = {list, page: pn};
+    // 只缓存成功且过滤后非空的结果；空结果/异常不缓存
+    if (list.length) {
+      mgtvCacheSet(sk, result);
+      mgtvPruneSearchCache(sk);
+    }
+    return result;
   }
 
   async playerContent(flag, id, vipFlags) {

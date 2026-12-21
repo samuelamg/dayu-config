@@ -2953,8 +2953,8 @@ function decodeParseUrl(raw, pageUrl) {
   return isPlayableUrl(u, pageUrl) ? u : "";
 }
 
-// 解析结果短时缓存：只缓存解析成功且校验通过的直链，TTL 3 分钟（m3u8 链接可能过期，保守取值）
-const PARSE_CACHE_TTL = 180000;
+// 解析结果短时缓存：只缓存解析成功且校验通过的直链，TTL 10 分钟（失败结果不缓存）
+const PARSE_CACHE_TTL = 600000;
 const PARSE_CACHE_PREFIX = "tx_parse_";
 const PARSE_TIMEOUT = 4500;
 // 8s -> 10s：新增第三方解析/热门源标题兜底后整体仍受总预算约束（最坏约 10s，远低于 FongMi 30s 任务上限）
@@ -3268,9 +3268,11 @@ async function resolveParse(pageUrl) {
   return null;
 }
 
-// 首页 10 分钟、分类/详情 5 分钟缓存：只缓存成功且非空结果；读写异常忽略不影响原逻辑
+// 首页 10 分钟、分类 5 分钟、详情 30 分钟、搜索 5 分钟缓存：只缓存成功且非空结果；读写异常忽略不影响原逻辑
 const LIST_CACHE_TTL = 300000;
 const HOME_CACHE_TTL = 600000;
+const DETAIL_CACHE_TTL = 30 * 60 * 1000;
+const SEARCH_CACHE_TTL = 300000;
 const TX_HOME_CACHE_KEY = "tx_home_v1";
 
 function txStrHash(s) {
@@ -3300,7 +3302,7 @@ function txCacheSet(key, data) {
   } catch (e) {}
 }
 
-// 详情缓存索引：限制详情 key 数量并清理过期条目（TTL 与列表缓存一致），读写异常忽略
+// 详情缓存索引：限制详情 key 数量并清理过期条目（TTL 与详情缓存一致，30 分钟），读写异常忽略
 const TX_DETAIL_IDX_KEY = "tx_detail_idx";
 const DETAIL_CACHE_INDEX_LIMIT = 200;
 
@@ -3327,7 +3329,7 @@ function txPruneDetailCache(key) {
     if (key) idx[key] = now;
     const fresh = {};
     Object.keys(idx).forEach((k) => {
-      if (now - idx[k] > LIST_CACHE_TTL) {
+      if (now - idx[k] > DETAIL_CACHE_TTL) {
         try { local.delete(k); } catch (e) {}
       } else {
         fresh[k] = idx[k];
@@ -3390,12 +3392,65 @@ function txPruneCatCache(key) {
   } catch (e) {}
 }
 
+// 搜索缓存索引：独立前缀 tx_search_，限制条数并按 5 分钟 TTL 清理过期条目，避免 local 无限增长
+const TX_SEARCH_IDX_KEY = "tx_search_idx";
+const TX_SEARCH_CACHE_INDEX_LIMIT = 200;
+
+function txReadSearchIdx() {
+  try {
+    const raw = local.get(TX_SEARCH_IDX_KEY);
+    if (!raw) return {};
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    const out = {};
+    Object.keys(o).forEach((k) => {
+      if (typeof o[k] === "number" && isFinite(o[k])) out[k] = o[k];
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function txPruneSearchCache(key) {
+  try {
+    const now = Date.now();
+    const idx = txReadSearchIdx();
+    if (key) idx[key] = now;
+    const fresh = {};
+    Object.keys(idx).forEach((k) => {
+      if (now - idx[k] > SEARCH_CACHE_TTL) {
+        try { local.delete(k); } catch (e) {}
+      } else {
+        fresh[k] = idx[k];
+      }
+    });
+    const keys = Object.keys(fresh);
+    if (keys.length > TX_SEARCH_CACHE_INDEX_LIMIT) {
+      keys.sort((a, b) => fresh[a] - fresh[b]);
+      keys.slice(0, keys.length - TX_SEARCH_CACHE_INDEX_LIMIT).forEach((k) => {
+        delete fresh[k];
+        try { local.delete(k); } catch (e) {}
+      });
+    }
+    try { local.set(TX_SEARCH_IDX_KEY, JSON.stringify(fresh)); } catch (e) {}
+  } catch (e) {}
+}
+
+// 搜索缓存 key：规范化关键词 + 页码 + hash，独立前缀 tx_search_，避免特殊字符/超长 key 碰撞
+function txSearchCacheKey(keyword, pg) {
+  const nk = normSearchText(String(keyword == null ? "" : keyword));
+  const page = String(pg == null || pg === "" ? "1" : pg);
+  const safe = nk.replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 32) || "k";
+  return "tx_search_" + safe + "_" + page + "_" + txStrHash(nk + "|" + page);
+}
+
 function txCatCacheKey(tid, pg, filterParams) {
   const safeTid = String(tid).replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 32);
   return "tx_cat_" + safeTid + "_" + pg + "_" + txStrHash(String(tid) + "|" + pg + "|" + String(filterParams));
 }
 
-// 详情缓存 key（TTL 与首页/分类共用 5 分钟）：安全编码 + hash 防止特殊字符/截断碰撞
+// 详情缓存 key（TTL 30 分钟）：安全编码 + hash 防止特殊字符/截断碰撞
 function txDetailCacheKey(cid) {
   const s = String(cid == null ? "" : cid);
   const safe = s.replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 48);
@@ -3446,7 +3501,7 @@ export default class TxSpider extends Spider {
   async detailContent(ids) {
     const cid = String(ids[0] || "");
     const ck = txDetailCacheKey(cid);
-    const cached = txCacheGet(ck);
+    const cached = txCacheGet(ck, DETAIL_CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const input = "https://node.video.qq.com/x/api/float_vinfo2?cid=" + encodeURIComponent(cid);
     const html = await getText(input);
@@ -3529,6 +3584,9 @@ export default class TxSpider extends Spider {
   }
 
   async searchContent(key, quick, pg) {
+    const sk = txSearchCacheKey(key, pg);
+    const cached = txCacheGet(sk, SEARCH_CACHE_TTL);
+    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
     const body = {
       version: "25042201",
       clientType: 1,
@@ -3576,7 +3634,13 @@ export default class TxSpider extends Spider {
     };
     if (d.normalList) handle(d.normalList.itemList);
     (d.areaBoxList || []).forEach((box) => handle(box.itemList));
-    return {list: out, page: 1};
+    const result = {list: out, page: 1};
+    // 只缓存成功且过滤后非空的结果；空结果/异常不缓存
+    if (out.length) {
+      txCacheSet(sk, result);
+      txPruneSearchCache(sk);
+    }
+    return result;
   }
 
   async playerContent(flag, id, vipFlags) {
