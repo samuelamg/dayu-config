@@ -11,7 +11,7 @@
     },
     {
       "key": "芒果自家4k1",
-      "name": "🍊芒果4K",
+      "name": "🍋芒果4K",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/mgtv.js",
       "searchable": 1,
@@ -68,7 +68,7 @@
     },
     {
       "key": "bfzy",
-      "name": "🌪暴风资源",
+      "name": "🌩️暴风资源",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/maccms.js",
       "searchable": 1,
@@ -78,7 +78,7 @@
     },
     {
       "key": "smys",
-      "name": "🐎神马影视",
+      "name": "🐴神马影视",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/smys.js",
       "searchable": 1,
