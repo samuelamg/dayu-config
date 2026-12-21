@@ -1160,8 +1160,23 @@ async function resolveHotItem(item) {
   return null;
 }
 
+// 统一搜索标题规范化：去掉 HTML 标签/实体、空白与中英文标点后小写比较
+function normSearchText(s) {
+  return String(s || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&[a-z#0-9]+;/gi, "")
+    .replace(/[\s\u3000\-_:：·•！!？?（）()【】\[\]《》<>〈〉「」『』"'“”‘’，,。.、|｜~～\/\\—–…&#＃]/g, "")
+    .toLowerCase();
+}
+function titleMatchesKeyword(title, keyword) {
+  const nt = normSearchText(title);
+  const nk = normSearchText(keyword);
+  if (!nk) return true;
+  if (!nt) return false;
+  return nt.indexOf(nk) >= 0 || (nt.length >= 2 && nk.indexOf(nt) >= 0);
+}
 function normTitle(t) {
-  return String(t || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
+  return normSearchText(t);
 }
 
 async function resolveHot(title) {
@@ -1595,11 +1610,12 @@ export default class MgtvSpider extends Spider {
         if (item.source !== "imgo") return;
         const m = (item.url || "").match(/.*\/(.*?)\.html/);
         const id = m ? m[1] : "";
-        if (!id || seen.has(id)) return;
+        const title = String(item.title || "").replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim();
+        if (!id || seen.has(id) || !titleMatchesKeyword(title, key)) return;
         seen.add(id);
         list.push({
           vod_id: id,
-          vod_name: (item.title || "").replace(/<B>|<\/B>/g, ""),
+          vod_name: title,
           vod_pic: item.img || "",
           vod_remarks: (item.desc || []).join(","),
         });
@@ -1607,16 +1623,18 @@ export default class MgtvSpider extends Spider {
     }
     // 芒果搜索接口 403 时回退热门源
     if (!list.length) {
-      const s = await hotPost("/v3/home/search", {keyword: key});
+      const s = await hotPost("/v3/home/search", {keyword: key, page: String(pn)});
       const arr = (s && s.data && s.data.list) || [];
       arr.forEach((it) => {
         if (!it || !it.vod_id) return;
+        const name = String(it.vod_name || "").replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim();
+        if (!titleMatchesKeyword(name, key)) return;
         const vid = "hot:" + String(it.vod_id);
         if (seen.has(vid)) return;
         seen.add(vid);
         list.push({
           vod_id: vid,
-          vod_name: it.vod_name || "",
+          vod_name: name,
           vod_pic: it.vod_pic || "",
           vod_remarks: it.vod_remarks || it.vod_year || "",
           type_name: it.vod_class || it.vod_area || "",

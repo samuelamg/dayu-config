@@ -3,6 +3,22 @@ import "./lib/js/crypto-js.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const UA_SEARCH = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.139 Safari/537.36";
+
+// 统一搜索标题规范化：去掉 HTML 标签/实体、空白与中英文标点后小写比较
+function normSearchText(s) {
+  return String(s || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&[a-z#0-9]+;/gi, "")
+    .replace(/[\s\u3000\-_:：·•！!？?（）()【】\[\]《》<>〈〉「」『』"'“”‘’，,。.、|｜~～\/\\—–…&#＃]/g, "")
+    .toLowerCase();
+}
+function titleMatchesKeyword(title, keyword) {
+  const nt = normSearchText(title);
+  const nk = normSearchText(keyword);
+  if (!nk) return true;
+  if (!nt) return false;
+  return nt.indexOf(nk) >= 0 || (nt.length >= 2 && nk.indexOf(nt) >= 0);
+}
 const PAGE_API = "https://pbaccess.video.qq.com/trpc.universal_backend_service.page_server_rpc.PageServer/GetPageData?video_appid=1000005&vplatform=2&vversion_name=8.9.10&new_mark_label_enabled=1";
 const SEARCH_API = "https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2";
 const CLASSES = [
@@ -3540,14 +3556,7 @@ export default class TxSpider extends Spider {
     const j = await postJson(SEARCH_API, body, {"User-Agent": UA_SEARCH});
     const d = (j && j.data) || {};
     const nonMain = ["：", "#", "特辑", "“", "剪辑", "片花", "独家", "专访", "纯享", "制作", "幕后", "宣传", "MV", "主题曲", "插曲", "彩蛋", "精彩", "集锦", "盘点", "回顾", "解说", "评测", "反应", "reaction"];
-    const norm = (s) => String(s || "").replace(/<\/?em>/g, "").replace(/&[a-z#0-9]+;/gi, " ").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
-    const kw = norm(key);
-    const isRelevant = (title) => {
-      if (!kw) return true;
-      const nt = norm(title);
-      if (!nt) return false;
-      return nt.indexOf(kw) >= 0 || (nt.length >= 2 && kw.indexOf(nt) >= 0);
-    };
+    const isRelevant = (title) => titleMatchesKeyword(title, key);
     const isMain = (t) => t && !nonMain.some((k) => t.includes(k));
     const isQQ = (sites) => !sites || !Array.isArray(sites) || sites.some((s) => s.enName && s.enName.toLowerCase() === "qq");
     const out = [];
@@ -3558,7 +3567,7 @@ export default class TxSpider extends Spider {
         const id = it && it.doc && it.doc.id;
         const dt = it && it.doc && it.doc.dataType;
         if (!id || !vi || dt !== 2) return;
-        const title = String(vi.title || "").replace(/<\/?em>/g, "").trim();
+        const title = String(vi.title || "").replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim();
         if (!isMain(title) || !isRelevant(title) || !isQQ(vi.playSites)) return;
         if (seen.has(id)) return;
         seen.add(id);

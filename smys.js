@@ -15,6 +15,22 @@ const DETAIL_CACHE_TTL = 30 * 60 * 1000;
 const FILTER_CACHE_TTL = 24 * 60 * 60 * 1000;
 const CACHE_MAX_KEYS = 200;
 const REQ_TIMEOUT = 12000;
+// 统一搜索标题规范化：去掉 HTML 标签/实体、空白与中英文标点后小写比较
+function normSearchText(s) {
+  return String(s || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&[a-z#0-9]+;/gi, "")
+    .replace(/[\s\u3000\-_:：·•！!？?（）()【】\[\]《》<>〈〉「」『』"'“”‘’，,。.、|｜~～\/\\—…&#＃]/g, "")
+    .toLowerCase();
+}
+function titleMatchesKeyword(title, keyword) {
+  const nt = normSearchText(title);
+  const nk = normSearchText(keyword);
+  if (!nk) return true;
+  if (!nt) return false;
+  return nt.indexOf(nk) >= 0 || (nt.length >= 2 && nk.indexOf(nt) >= 0);
+}
+function cleanSearchTitle(s){return String(s||"").replace(/<[^>]*>/g,"").replace(/&[a-z#0-9]+;/gi,"").trim()}
 
 const TYPE_LABEL = {
   LIVE: "直播",
@@ -816,7 +832,11 @@ export default class SmysSpider extends Spider {
 
     const cacheKey = "smys_search_" + this.tag + "_" + encodeURIComponent(kw) + "_" + page;
     const cached = cacheGet(cacheKey, CACHE_TTL);
-    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
+    if (cached && Array.isArray(cached.list) && cached.list.length) {
+      // 兼容旧版未过滤缓存：命中后仍按标题过滤，全部无关时忽略缓存重新请求
+      const fl = cached.list.filter((x) => x && titleMatchesKeyword(x.vod_name, kw)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
+      if (fl.length) return Object.assign({}, cached, {list: fl});
+    }
 
     const path = "vod/?ac=list&zm=" + encodeURIComponent(kw) + "&page=" + page;
     const j = await this._request(path, true).catch(() => null);
@@ -826,7 +846,7 @@ export default class SmysSpider extends Spider {
     const list = [];
     for (let i = 0; i < rawList.length; i++) {
       const v = mapVod(rawList[i]);
-      if (v) list.push(v);
+      if (v && titleMatchesKeyword(v.vod_name, kw)) { v.vod_name = cleanSearchTitle(v.vod_name); list.push(v); }
     }
     const out = {
       list: list,

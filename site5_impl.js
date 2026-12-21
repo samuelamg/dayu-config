@@ -16,6 +16,10 @@ function rbReadCacheIdx(){try{const raw=local.get(rbCacheIdxKey());if(!raw)retur
 function rbPruneCache(key,ttl){try{if(typeof local==="undefined")return;const now=Date.now();const idx=rbReadCacheIdx();if(key&&ttl!==undefined)idx[key]={t:now,ttl:ttl};const fresh={};for(const k in idx){const e=idx[k];if(!e)continue;const age=now-e.t;if(age>e.ttl){try{local.delete(k)}catch(e){} }else{fresh[k]=e}}const keys=Object.keys(fresh);const limit=200;if(keys.length>limit){keys.sort((a,b)=>fresh[a].t-fresh[b].t);keys.slice(0,keys.length-limit).forEach((k)=>{delete fresh[k];try{local.delete(k)}catch(e){}})}try{local.set(rbCacheIdxKey(),JSON.stringify(fresh))}catch(e){}}catch(e){}}
 function rbSign(t={}){const e=Math.floor(Date.now()/1e3).toString();return{...t,sign:md5X("7gp0bnd2sr85ydii2j32pcypscoc4w6c7g5spl"+e),timestamp:e}}
 function rbVodList(list){const out=[];for(const o of list)try{"首页轮播"!==o.vod_name&&out.push({vod_id:o.vod_id.toString(),vod_name:o.vod_name,vod_pic:o.vod_pic||o.vod_pic_thumb,vod_remarks:o.vod_remarks,type_name:o.type_name,vod_year:o.vod_year})}catch(e){}return out}
+// 统一搜索标题规范化：去掉 HTML 标签/实体、空白与中英文标点后小写比较
+function normSearchText(s){return String(s||"").replace(/<[^>]*>/g,"").replace(/&[a-z#0-9]+;/gi,"").replace(/[\s\u3000\-_:：·•！!？?（）()【】\[\]《》<>〈〉「」『』"'“”‘’，,。.、|｜~～\/\\—–…&#＃]/g,"").toLowerCase()}
+function titleMatchesKeyword(title,keyword){const nt=normSearchText(title),nk=normSearchText(keyword);if(!nk)return true;if(!nt)return false;return nt.indexOf(nk)>=0||(nt.length>=2&&nk.indexOf(nt)>=0)}
+function cleanSearchTitle(s){return String(s||"").replace(/<[^>]*>/g,"").replace(/&[a-z#0-9]+;/gi,"").trim()}
 
 // 把 top_type 的数组转成筛选选项：全部 -> ""（请求时不传该参数）
 function rbValues(arr){
@@ -118,12 +122,18 @@ async function search(keyword,quick,pg=1){
   if(!kw.trim())return JSON.stringify({list:[],page:p});
   const _k=rbKey("search",encodeURIComponent(kw)+"_"+p);
   const _c=rbGet(_k,RB_TTL);
-  if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);
+  if(_c&&Array.isArray(_c.list)&&_c.list.length){
+    // 兼容旧版未过滤缓存：命中后仍按标题过滤，全部无关时忽略缓存重新请求
+    const fl=_c.list.filter((x)=>x&&titleMatchesKeyword(x.vod_name,kw)).map((x)=>Object.assign({},x,{vod_name:cleanSearchTitle(x.vod_name)}));
+    if(fl.length)return JSON.stringify(Object.assign({},_c,{list:fl}));
+  }
   if(!t)return JSON.stringify({list:[],page:p});
   const r=await req(`${t}/v3/home/search`,{method:"post",data:rbSign({keyword:kw,page:p.toString()}),postType:"form",headers:HEADERS});
   const j=JSON.parse(r.content);
-  const list=rbVodList((j&&j.data&&j.data.list)||[]);
-  const _out={list,page:p,pagecount:list.length>=RB_SEARCH_PAGE_SIZE?p+1:p,limit:RB_SEARCH_PAGE_SIZE,total:(p-1)*RB_SEARCH_PAGE_SIZE+list.length};
+  const rawList=rbVodList((j&&j.data&&j.data.list)||[]);
+  const list=rawList.filter((x)=>x&&titleMatchesKeyword(x.vod_name,kw)).map((x)=>Object.assign({},x,{vod_name:cleanSearchTitle(x.vod_name)}));
+  // pagecount 以源站原始页是否满页为准，避免过滤后丢页仍可翻到下一页
+  const _out={list,page:p,pagecount:rawList.length>=RB_SEARCH_PAGE_SIZE?p+1:p,limit:RB_SEARCH_PAGE_SIZE,total:(p-1)*RB_SEARCH_PAGE_SIZE+list.length};
   if(list.length)rbSet(_k,_out);
   return JSON.stringify(_out);
 }

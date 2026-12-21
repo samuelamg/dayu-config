@@ -187,7 +187,11 @@ const SEARCH_PAGE_SIZE = 24;
 
 // 瓜子搜索接口是模糊匹配（会返回同字/近义片名），客户端再按标题关键词过滤
 function normSearchText(s) {
-  return String(s || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
+  return String(s || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&[a-z#0-9]+;/gi, "")
+    .replace(/[\s\u3000\-_:：·•！!？?（）()【】\[\]《》<>〈〉「」『』"'“”‘’，,。.、|｜~～\/\\—–…&#＃]/g, "")
+    .toLowerCase();
 }
 function titleMatchesKeyword(title, keyword) {
   const nt = normSearchText(title);
@@ -196,6 +200,7 @@ function titleMatchesKeyword(title, keyword) {
   if (!nt) return false;
   return nt.indexOf(nk) >= 0 || (nt.length >= 2 && nk.indexOf(nt) >= 0);
 }
+function cleanSearchTitle(s){return String(s||"").replace(/<[^>]*>/g,"").replace(/&[a-z#0-9]+;/gi,"").trim()}
 
 // 播放 id 编码：携带 vod_id/vurl_id/集名/主地址/同集备用地址，旧版原始 URL id 仍兼容
 function b64urlEncode(s) {
@@ -349,7 +354,15 @@ export function __jsEvalReturn() {
       if (!key) return JSON.stringify({list: [], page});
       const ck = "g_search_" + strHash(key) + "_" + page;
       const cached = cacheGet(ck);
-      if (cached) return cached;
+      if (cached) {
+        // 兼容旧版未过滤缓存：命中后仍按标题过滤，全部无关时忽略缓存重新请求
+        let obj = cached;
+        if (typeof obj === "string") { try { obj = JSON.parse(obj); } catch (e) { obj = null; } }
+        if (obj && Array.isArray(obj.list)) {
+          const fl = obj.list.filter((x) => x && titleMatchesKeyword(x.vod_name, key)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
+          if (fl.length) return JSON.stringify(Object.assign({}, obj, {list: fl}));
+        }
+      }
       // gz360.tv Nuxt 移动端搜索页实际调用；/H5/Search/GetList 已废弃（不存在的路由）
       const r = await post("/H5/Search/GetConditionList", {
         tid: 0, area: 0, year: 0, sort: "d_id",
@@ -357,7 +370,8 @@ export function __jsEvalReturn() {
       });
       const list = (r && Array.isArray(r.list) ? r.list : [])
         .map(searchVod)
-        .filter((x) => titleMatchesKeyword(x.vod_name, key));
+        .filter((x) => x && titleMatchesKeyword(x.vod_name, key))
+        .map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
       const total = r && r.total ? Number(r.total) : list.length;
       const out = JSON.stringify({
         page,

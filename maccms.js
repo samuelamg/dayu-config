@@ -26,7 +26,11 @@ function intParam(v, def, min, max) {
 }
 
 function normSearchText(s) {
-  return String(s || "").replace(/[\s\-_:：·！!？?（）()【】\[\]《》"'“”‘’，,。.、]/g, "").toLowerCase();
+  return String(s || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&[a-z#0-9]+;/gi, "")
+    .replace(/[\s\u3000\-_:：·•！!？?（）()【】\[\]《》<>〈〉「」『』"'“”‘’，,。.、|｜~～\/\\—–…&#＃]/g, "")
+    .toLowerCase();
 }
 
 function titleMatchesKeyword(title, keyword) {
@@ -36,6 +40,7 @@ function titleMatchesKeyword(title, keyword) {
   if (!nt) return false;
   return nt.indexOf(nk) >= 0 || (nt.length >= 2 && nk.indexOf(nt) >= 0);
 }
+function cleanSearchTitle(s){return String(s||"").replace(/<[^>]*>/g,"").replace(/&[a-z#0-9]+;/gi,"").trim()}
 
 function apiUrl(base, params) {
   const b = String(base || "").trim();
@@ -433,9 +438,13 @@ export default class MaccmsSpider extends Spider {
     if (!keyword) return {list: [], page};
     const ck = this._cacheKey("search_" + keyword + "_" + page);
     const cached = cacheGet(ck, CACHE_TTL);
-    if (cached && Array.isArray(cached.list) && cached.list.length) return cached;
+    if (cached && Array.isArray(cached.list) && cached.list.length) {
+      // 兼容旧版未过滤缓存：命中后仍按标题过滤，全部无关时忽略缓存重新请求
+      const fl = cached.list.filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
+      if (fl.length) return Object.assign({}, cached, {list: fl});
+    }
     const j = await this.fetchJson({ac: "detail", wd: keyword, pg: page});
-    const list = mapList(j).filter((x) => titleMatchesKeyword(x.vod_name, keyword));
+    const list = mapList(j).filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
     const out = {list, page, pagecount: 1, limit: list.length || 20, total: list.length};
     if (list.length) cacheSet(ck, out, CACHE_TTL, this._cacheIndexKey());
     return out;
