@@ -19,16 +19,6 @@
       "filterable": 1
     },
     {
-      "key": "wsyzy",
-      "name": "🌊无水印源",
-      "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/maccms.js",
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 0,
-      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://api.niuniuzy.me/api.php/provide/vod/|https://kuaichezy.com/api.php/provide/vod/|timeout=6000|retry=0|budget=15000"
-    },
-    {
       "name": "🍉瓜子影视",
       "key": "Guazi",
       "type": 3,
@@ -39,15 +29,6 @@
       "filterable": 1
     },
     {
-      "key": "smys",
-      "name": "🐴神马影视",
-      "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/smys.js",
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 1
-    },
-    {
       "key": "热播影视大全",
       "name": "🔥热播影视",
       "type": 3,
@@ -55,6 +36,25 @@
       "ext": "http://v.rbotv.cn",
       "searchable": 1,
       "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "wsyzy",
+      "name": "🌊无水印源",
+      "type": 3,
+      "api": "https://samuelamg.github.io/dayu-config/maccms.js",
+      "searchable": 0,
+      "quickSearch": 0,
+      "filterable": 0,
+      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://api.niuniuzy.me/api.php/provide/vod/|https://kuaichezy.com/api.php/provide/vod/|timeout=6000|retry=0|budget=15000"
+    },
+    {
+      "key": "smys",
+      "name": "🐴神马影视",
+      "type": 3,
+      "api": "https://samuelamg.github.io/dayu-config/smys.js",
+      "searchable": 0,
+      "quickSearch": 0,
       "filterable": 1
     }
   ],
