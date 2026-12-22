@@ -26,7 +26,7 @@
       "searchable": 0,
       "quickSearch": 0,
       "filterable": 0,
-      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://kuaichezy.com/api.php/provide/vod/|https://api.niuniuzy.me/api.php/provide/vod/|timeout=6000|retry=0|budget=15000"
+      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://api.niuniuzy.me/api.php/provide/vod/|https://kuaichezy.com/api.php/provide/vod/|timeout=6000|retry=0|budget=15000"
     },
     {
       "name": "🍉瓜子影视",
@@ -43,10 +43,11 @@
       "name": "🌩️暴风资源",
       "type": 3,
       "api": "https://samuelamg.github.io/dayu-config/maccms.js",
-      "searchable": 1,
-      "quickSearch": 1,
+      "searchable": 0,
+      "quickSearch": 0,
       "filterable": 0,
-      "ext": "https://apibfzy.com/api.php/provide/vod/|timeout=12000|retry=0|search_timeout=5500"
+      "ext": "https://apibfzy.com/api.php/provide/vod/|timeout=12000|retry=0|search_timeout=5500",
+      "hide": 1
     },
     {
       "key": "热播影视大全",

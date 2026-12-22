@@ -87,6 +87,17 @@ function mapList(j) {
   return arr.map(mapVod).filter((x) => x && x.vod_id && x.vod_name);
 }
 
+function mapSearchVod(it) {
+  if (!it) return null;
+  return {
+    vod_id: String(it.vod_id != null ? it.vod_id : ""),
+    vod_name: String(it.vod_name || ""),
+    vod_pic: String(it.vod_pic || ""),
+    vod_remarks: String(it.vod_remarks || it.vod_time || ""),
+    type_name: String(it.type_name || it.vod_class || ""),
+  };
+}
+
 function isMediaUrl(u) {
   return /\.(m3u8|mp4|flv|ts|mkv|webm)(?:$|[?#])/i.test(String(u || ""));
 }
@@ -455,7 +466,7 @@ export default class MaccmsSpider extends Spider {
     const j = await this.fetchJson({ac: "detail", wd: keyword, pg: page}, this.searchTimeout > 0 ? this.searchTimeout : undefined);
     const rawList = j && Array.isArray(j.list) ? j.list : [];
     const rawLimit = Number(j && j.limit) || rawList.length || 20;
-    const list = mapList(j).filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
+    const list = rawList.map(mapSearchVod).filter((x) => x && x.vod_id && x.vod_name && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
     const pagecount = !list.length ? page : (rawList.length >= rawLimit ? page + 1 : page);
     const out = {list, page, pagecount, limit: rawLimit};
     if (list.length) cacheSet(ck, out, CACHE_TTL, this._cacheIndexKey());
