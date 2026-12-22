@@ -449,8 +449,11 @@ export default class MaccmsSpider extends Spider {
       if (fl.length) return Object.assign({}, cached, {list: fl});
     }
     const j = await this.fetchJson({ac: "detail", wd: keyword, pg: page}, this.searchTimeout > 0 ? this.searchTimeout : undefined);
+    const rawList = j && Array.isArray(j.list) ? j.list : [];
+    const rawLimit = Number(j && j.limit) || rawList.length || 20;
     const list = mapList(j).filter((x) => x && titleMatchesKeyword(x.vod_name, keyword)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
-    const out = {list, page, pagecount: 1, limit: list.length || 20, total: list.length};
+    const pagecount = rawList.length >= rawLimit ? page + 1 : page;
+    const out = {list, page, pagecount, limit: rawLimit};
     if (list.length) cacheSet(ck, out, CACHE_TTL, this._cacheIndexKey());
     return out;
   }

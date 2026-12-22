@@ -3503,7 +3503,11 @@ export default class TxSpider extends Spider {
     if (j && j.data && j.data.has_next_page && j.data.next_page_context) {
       try { local.set(pageContextKey(tid, fp), JSON.stringify(j.data.next_page_context)); } catch (e) {}
     }
-    const out = {page: p, pagecount: list.length ? p + 1 : p, limit: 20, total: list.length, list};
+    const rawNext = j && j.data ? j.data.has_next_page : undefined;
+    const hasNext = (rawNext === undefined || rawNext === null)
+      ? list.length >= 20
+      : !(rawNext === false || rawNext === 0 || rawNext === "0" || rawNext === "");
+    const out = {page: p, pagecount: hasNext ? p + 1 : p, limit: 20, total: list.length, list};
     if (list.length) { txCacheSet(ck, out); txPruneCatCache(ck); }
     return out;
   }

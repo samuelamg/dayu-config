@@ -114,15 +114,17 @@ async function homeVod(){
 
 async function category(e,r,n,a){
   const f=rbCatFilter(a);
+  const pg=parseInt(r,10)||1;
   const _k=rbKey("cat",encodeURIComponent(String(e))+"_"+encodeURIComponent(String(r))+(f.fk?"_"+rbHash(f.fk):""));
   const _c=rbGet(_k,RB_TTL);
   if(_c&&Array.isArray(_c.list)&&_c.list.length)return JSON.stringify(_c);
-  if(!t)return JSON.stringify({list:[],page:parseInt(r)});
+  if(!t)return JSON.stringify({list:[],page:pg,pagecount:pg,limit:12});
   const data=rbSign({type_id:e.toString(),page:r.toString()});
   Object.assign(data,f.q);
   const res=await req(`${t}/v3/home/type_search`,{method:"post",data,postType:"form",headers:HEADERS});
   const j=JSON.parse(res.content);
-  const _out={list:rbVodList((j&&j.data&&j.data.list)||[]),page:parseInt(r)};
+  const rawList=(j&&j.data&&j.data.list)||[];
+  const _out={list:rbVodList(rawList),page:pg,pagecount:rawList.length>=12?pg+1:pg,limit:12};
   if(_out.list.length)rbSet(_k,_out);
   return JSON.stringify(_out);
 }
