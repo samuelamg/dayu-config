@@ -387,12 +387,12 @@ export function __jsEvalReturn() {
           const fl = obj.list.filter((x) => x && titleMatchesKeyword(x.vod_name, key)).map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
           if (fl.length) {
             const hit = Object.assign({}, obj, {list: fl});
-            // 旧版缓存含未过滤 total：去掉误导字段，并避免沿用偏大的 pagecount 产生空翻页
+            // 旧版缓存含未过滤 total：始终去掉误导字段；带旧 total 时按过滤后结果保守重算翻页
             if (Object.prototype.hasOwnProperty.call(obj, "total")) {
-              delete hit.total;
               hit.page = page;
               hit.pagecount = fl.length >= SEARCH_PAGE_SIZE ? page + 1 : page;
             }
+            delete hit.total;
             return JSON.stringify(hit);
           }
         }
@@ -407,9 +407,8 @@ export function __jsEvalReturn() {
         .map(searchVod)
         .filter((x) => x && titleMatchesKeyword(x.vod_name, key))
         .map((x) => Object.assign({}, x, {vod_name: cleanSearchTitle(x.vod_name)}));
-      // pagecount 按当前页原始结果（过滤前）是否满页推导，避免接口未过滤 total 偏大造成空翻页；
-      // 不再返回未过滤 total 以免误导
-      const pagecount = rawList.length >= SEARCH_PAGE_SIZE ? page + 1 : page;
+      // pagecount 按当前页原始结果（过滤前）是否满页推导；过滤后为空不提供下一页；不返回未过滤 total
+      const pagecount = !list.length ? page : (rawList.length >= SEARCH_PAGE_SIZE ? page + 1 : page);
       const out = JSON.stringify({
         page,
         pagecount,

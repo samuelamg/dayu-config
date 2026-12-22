@@ -130,7 +130,7 @@ async function category(e,r,n,a){
 }
 
 // 搜索支持真分页：/v3/home/search 传 page 参数（默认每页 12 条）；接口不返回 total/pagecount，
-// 故 total 为按页累计得到的下界，pagecount 按是否满页推导（满页则 +1 表示可能还有下一页）
+// pagecount 按原始页是否满页推导（满页则 +1 表示可能还有下一页；过滤后为空不提供下一页）
 const RB_SEARCH_PAGE_SIZE=12;
 // 搜索单请求超时 5500ms；超时/网络异常直接返回空结果，不阻塞全局搜索
 const RB_SEARCH_TIMEOUT=5500;
@@ -143,10 +143,14 @@ async function search(keyword,quick,pg=1){
   if(_c&&Array.isArray(_c.list)&&_c.list.length){
     // 兼容旧版未过滤缓存：命中后仍按标题过滤，全部无关时忽略缓存重新请求
     const fl=_c.list.filter((x)=>x&&titleMatchesKeyword(x.vod_name,kw)).map((x)=>Object.assign({},x,{vod_name:cleanSearchTitle(x.vod_name)}));
-    if(fl.length)return JSON.stringify(Object.assign({},_c,{list:fl}));
+    if(fl.length){
+      const hit=Object.assign({},_c,{list:fl});
+      delete hit.total;
+      return JSON.stringify(hit);
+    }
   }
   if(!t)return JSON.stringify({list:[],page:p});
-  const emptyOut=JSON.stringify({list:[],page:p,pagecount:p,limit:RB_SEARCH_PAGE_SIZE,total:(p-1)*RB_SEARCH_PAGE_SIZE});
+  const emptyOut=JSON.stringify({list:[],page:p,pagecount:p,limit:RB_SEARCH_PAGE_SIZE});
   let r,j;
   try{
     r=await req(`${t}/v3/home/search`,{method:"post",data:rbSign({keyword:kw,page:p.toString()}),postType:"form",headers:HEADERS,timeout:RB_SEARCH_TIMEOUT});
@@ -155,10 +159,12 @@ async function search(keyword,quick,pg=1){
   }catch(e){
     return emptyOut;
   }
-  const rawList=rbVodList((j&&j.data&&j.data.list)||[]);
+  const rawArr=(j&&j.data&&j.data.list)||[];
+  const rawList=rbVodList(rawArr);
   const list=rawList.filter((x)=>x&&titleMatchesKeyword(x.vod_name,kw)).map((x)=>Object.assign({},x,{vod_name:cleanSearchTitle(x.vod_name)}));
-  // pagecount 以源站原始页是否满页为准，避免过滤后丢页仍可翻到下一页
-  const _out={list,page:p,pagecount:rawList.length>=RB_SEARCH_PAGE_SIZE?p+1:p,limit:RB_SEARCH_PAGE_SIZE,total:(p-1)*RB_SEARCH_PAGE_SIZE+list.length};
+  // 原始页是否满页按接口原始 list 长度判断（不按映射/过滤后长度）；过滤后为空不提供下一页；不返回 total
+  const pagecount=!list.length?p:(rawArr.length>=RB_SEARCH_PAGE_SIZE?p+1:p);
+  const _out={list,page:p,pagecount,limit:RB_SEARCH_PAGE_SIZE};
   if(list.length)rbSet(_k,_out);
   return JSON.stringify(_out);
 }

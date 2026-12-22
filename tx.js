@@ -3603,10 +3603,15 @@ export default class TxSpider extends Spider {
     const sk = txSearchCacheKey(key, pn);
     const cached = txCacheGet(sk, SEARCH_CACHE_TTL);
     if (cached && Array.isArray(cached.list) && cached.list.length) {
-      const hit = Object.assign({}, cached);
-      if (typeof hit.page !== "number") hit.page = pn;
-      if (typeof hit.pagecount !== "number") hit.pagecount = 1;
-      return hit;
+      // 旧缓存命中后仍按标题过滤；全部无关时忽略缓存重新请求
+      const fl = cached.list.filter((x) => x && titleMatchesKeyword(x.vod_name, key));
+      if (fl.length) {
+        const hit = Object.assign({}, cached, {list: fl});
+        delete hit.total;
+        if (typeof hit.page !== "number") hit.page = pn;
+        if (typeof hit.pagecount !== "number") hit.pagecount = 1;
+        return hit;
+      }
     }
     const TX_SEARCH_PAGE_SIZE = 30;
     const body = {
@@ -3663,12 +3668,9 @@ export default class TxSpider extends Spider {
     });
     if (d.normalList) handle(d.normalList.itemList);
     (d.areaBoxList || []).forEach((box) => handle(box && box.itemList));
-    // 上游有总数（normalList.totalNum）时用总数推导 pagecount/total；否则按当前页原始结果是否满页推导
-    const totalRaw = Number(nl.totalNum != null ? nl.totalNum : d.totalNum);
-    const hasTotal = isFinite(totalRaw) && totalRaw > 0;
-    const pagecount = hasTotal ? Math.max(1, Math.ceil(totalRaw / TX_SEARCH_PAGE_SIZE)) : (rawCount >= TX_SEARCH_PAGE_SIZE ? pn + 1 : pn);
+    // 原始页是否满页按过滤前原始条目数判断；过滤后为空不提供下一页，不再返回上游 total（过滤后总数不准确）
+    const pagecount = !out.length ? pn : (rawCount >= TX_SEARCH_PAGE_SIZE ? pn + 1 : pn);
     const result = {list: out, page: pn, pagecount};
-    if (hasTotal) result.total = totalRaw;
     // 只缓存成功且过滤后非空的结果；空结果/异常不缓存
     if (out.length) {
       txCacheSet(sk, result);
