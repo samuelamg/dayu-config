@@ -19,34 +19,6 @@
       "filterable": 1
     },
     {
-      "key": "金牌影视",
-      "name": "🏅金牌影视",
-      "type": 3,
-      "jar": "https://samuelamg.github.io/dayu-config/lr.jar?v=2",
-      "api": "csp_Jpys",
-      "ext": "https://www.sizhengxt.com,https://www.jiabaide.cn",
-      "quickSearch": 0,
-      "filterable": 1,
-      "searchable": 0
-    },
-    {
-      "key": "qiwei",
-      "name": "🍭七味影视",
-      "type": 3,
-      "jar": "https://samuelamg.github.io/dayu-config/qiwei.jar?v=1",
-      "api": "csp_Qiwei",
-      "searchable": 0,
-      "filterable": 0,
-      "ext": {
-        "site": [
-          "https://www.qncool.com",
-          "https://www.qwmkv.com",
-          "https://www.qwfilm.com"
-        ]
-      },
-      "quickSearch": 0
-    },
-    {
       "key": "wsyzy",
       "name": "🌊无水印源",
       "type": 3,
@@ -54,7 +26,7 @@
       "searchable": 0,
       "quickSearch": 0,
       "filterable": 0,
-      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://kuaichezy.com/api.php/provide/vod/|https://api.niuniuzy.me/api.php/provide/vod/"
+      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://kuaichezy.com/api.php/provide/vod/|https://api.niuniuzy.me/api.php/provide/vod/|timeout=6000|retry=0|budget=15000"
     },
     {
       "name": "🍉瓜子影视",
@@ -75,36 +47,6 @@
       "quickSearch": 1,
       "filterable": 0,
       "ext": "https://apibfzy.com/api.php/provide/vod/|timeout=12000|retry=0|search_timeout=5500"
-    },
-    {
-      "key": "smys",
-      "name": "🐴神马影视",
-      "type": 3,
-      "api": "https://samuelamg.github.io/dayu-config/smys.js",
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 1
-    },
-    {
-      "key": "天堂",
-      "name": "🌈天堂影视",
-      "type": 3,
-      "api": "csp_AppDrama",
-      "searchable": 0,
-      "quickSearch": 0,
-      "jar": "https://samuelamg.github.io/dayu-config/tt.jar?v=4",
-      "filterable": 1,
-      "ext": {
-        "appName": "电影天堂",
-        "publicKey": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCduNEnfxGaLuQRk5ABzXHhPV43zi00sCHjLo8BYc+Wi6xXm2b4v0i28Sq4WlNCKhseft9fz8kO/qLr6/022o1RcuOU7e4GFL3U9WnNODwRBYSYWd+K8nqpI/tAUDmZEBGRWqjrc7x6aMl3A+xpnWkLbPCLsuhbuuUE3tv09oeOpwIDAQAB",
-        "dataKey": "D2KREWRIBVNAUJJYEDL4VFHOY2Q0PQ==",
-        "dataIv": "OC1A06E197EF10CF3F6058CA7A803B5E",
-        "pkg": "com.dytiantang.one",
-        "host": "",
-        "site": "https://dyttandroid04-1372779881.cos.ap-shanghai.myqcloud.com/app_dyttandroid.txt",
-        "version": "3.0.0.7",
-        "decrypt": "1"
-      }
     },
     {
       "key": "热播影视大全",

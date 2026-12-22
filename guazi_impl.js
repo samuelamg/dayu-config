@@ -7,7 +7,10 @@ const KEY = CryptoJS.enc.Utf8.parse("181cc88340ae5b2b");
 const IV = CryptoJS.enc.Utf8.parse("4423d1e2773476ce");
 const UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36";
 const PLAY_HEADERS = {"User-Agent": UA, "Referer": "https://gz360.tv/"};
-const PROBE_TIMEOUT = 5000;
+// 探测：单次 3s，整轮（主地址+备用+重新取地址+重试）共享 8s 总预算，避免异常 CDN 累计卡 30s
+const PROBE_TIMEOUT = 3000;
+const PROBE_BUDGET = 8000;
+const PROBE_MIN_REMAIN = 500;
 
 const CATS = [
   {type_id: "1", type_name: "热门推荐"},
@@ -241,12 +244,13 @@ function decodePlayId(raw) {
   } catch (e) { return null; }
 }
 
-// 轻量探测直链：GET + Range 1 字节（CDN 返回 206，不拉整段视频），超时 5s
-async function probeOnce(url) {
+// 轻量探测直链：GET + Range 1 字节（CDN 返回 206，不拉整段视频），超时受单次上限与剩余预算共同约束
+async function probeOnce(url, timeout) {
+  const t = (Number(timeout) > 0) ? Math.min(PROBE_TIMEOUT, Number(timeout)) : PROBE_TIMEOUT;
   try {
     const res = await req(url, {
       headers: Object.assign({}, PLAY_HEADERS, {"Range": "bytes=0-0"}),
-      timeout: PROBE_TIMEOUT,
+      timeout: Math.max(1, Math.round(t)),
     });
     if (!res || res.error) return {ok: false, status: 0, reason: "error"};
     const code = Number(res.code || 0);
@@ -257,16 +261,19 @@ async function probeOnce(url) {
   }
 }
 
-// 403/404/超时/网络异常/5xx 重试一次
-async function probeWithRetry(url) {
-  let r = await probeOnce(url);
+// 403/404/超时/网络异常/5xx 重试一次；重试前同样检查剩余预算
+async function probeWithRetry(url, deadline) {
+  const remain = () => (typeof deadline === "number" ? deadline - Date.now() : Infinity);
+  let r = await probeOnce(url, remain());
   if (r.ok) return r;
   const retry = !r.status || r.status === 403 || r.status === 404 || r.status === 408 || r.status === 429 || r.status >= 500;
-  if (!retry) return r;
-  return await probeOnce(url);
+  if (!retry || remain() < PROBE_MIN_REMAIN) return r;
+  return await probeOnce(url, remain());
 }
 
 async function findPlayable(primary, backups, meta) {
+  const deadline = Date.now() + PROBE_BUDGET;
+  const remain = () => deadline - Date.now();
   const tried = new Set();
   const result = {url: primary, verified: false};
   const add = (u, list) => {
@@ -280,18 +287,24 @@ async function findPlayable(primary, backups, meta) {
   add(primary, list);
   (Array.isArray(backups) ? backups : []).forEach((u) => add(u, list));
 
-  // 1) 先探测详情主地址 + 同集备用地址
+  // 1) 先探测详情主地址 + 同集备用地址（共享总预算；剩余不足直接放弃探测）
   for (const u of list) {
-    const pr = await probeWithRetry(u);
+    if (remain() < PROBE_MIN_REMAIN) break;
+    const pr = await probeWithRetry(u, deadline);
     if (pr.ok) return {url: u, verified: true};
   }
 
-  // 2) 详情候选都不通时，play 时重新请求 GetOnePlayList 取新地址
+  // 2) 详情候选都不通时，play 时重新请求 GetOnePlayList 取新地址（同样受总预算约束）
   const vodId = meta && (meta.v || meta.vod_id);
-  if (vodId) {
+  if (vodId && remain() >= PROBE_MIN_REMAIN) {
     let fresh = null;
     try {
-      fresh = await post("/H5/Resource/GetOnePlayList", {vod_id: String(vodId), pageSize: 10000, page: 1});
+      const left = remain();
+      fresh = await post("/H5/Resource/GetOnePlayList", {vod_id: String(vodId), pageSize: 10000, page: 1}, {
+        timeout: Math.min(POST_TIMEOUT, left),
+        budget: left,
+        attempts: 1,
+      });
     } catch (e) {}
     const urls = (fresh && Array.isArray(fresh.urls)) ? fresh.urls : [];
     const freshList = [];
@@ -302,12 +315,14 @@ async function findPlayable(primary, backups, meta) {
       urls.filter((x) => (x.name || "正片") === meta.n).forEach((x) => add(x && x.url, freshList));
     }
     if (freshList.length) result.url = freshList[0];
-    for (const u of freshList) {
-      const pr = await probeWithRetry(u);
+    // 新地址最多取前 3 个候选继续探测，避免候选过多时无限遍历
+    for (const u of freshList.slice(0, 3)) {
+      if (remain() < PROBE_MIN_REMAIN) break;
+      const pr = await probeWithRetry(u, deadline);
       if (pr.ok) return {url: u, verified: true};
     }
   }
-  // 全部探测失败（如 CDN 节点临时异常/探测超时）：保守返回最新可用候选，仍保持 parse:0 直链
+  // 全部探测失败/预算耗尽（如 CDN 节点临时异常/探测超时）：保守返回最新可用候选，仍保持 parse:0 直链
   return result;
 }
 

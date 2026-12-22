@@ -1063,9 +1063,9 @@ for (const groups of Object.values(FILTERS)) {
   }
 }
 
-async function getText(url, headers = {}) {
+async function getText(url, headers = {}, timeout = 10000) {
   try {
-    const r = await net.req(url, {headers, timeout: 10000});
+    const r = await net.req(url, {headers, timeout});
     if (!r || r.error || r.code < 200 || r.code >= 300) return "";
     return r.content || "";
   } catch (e) {
@@ -1106,11 +1106,11 @@ function hotPlayId(row, u) {
 const HOT = "http://v.rbotv.cn";
 const HOT_HEADERS = {"User-Agent": "okhttp-okgo/jeasonlzy", "Connection": "Keep-Alive", "Accept-Language": "zh-CN,zh;q=0.8"};
 
-async function hotPost(path, data) {
+async function hotPost(path, data, timeout = 10000) {
   try {
     const ts = Math.floor(Date.now() / 1000).toString();
     const body = Object.assign({}, data, {sign: md5X("7gp0bnd2sr85ydii2j32pcypscoc4w6c7g5spl" + ts), timestamp: ts});
-    const r = await net.req(HOT + path, {method: "post", data: body, postType: "form", headers: HOT_HEADERS, timeout: 10000});
+    const r = await net.req(HOT + path, {method: "post", data: body, postType: "form", headers: HOT_HEADERS, timeout});
     if (!r || r.error || r.code < 200 || r.code >= 300) return null;
     return JSON.parse(r.content || "");
   } catch (e) {
@@ -1523,6 +1523,22 @@ export default class MgtvSpider extends Spider {
       const data = j.data;
       const first = (data.list && data.list[0]) || (data.series && data.series[0]) || {};
 
+      // 多集页：首屏 episode list 到达后立即并发拉取第 2~total 页，与 video/info 等详情请求并行，缩短长剧详情等待
+      const totalPage = parseInt(data.total_page || "1", 10) || 1;
+      let pagesPromise = null;
+      if (totalPage > 1) {
+        const pageNums = [];
+        for (let i = 2; i <= totalPage; i++) pageNums.push(i);
+        pagesPromise = Promise.all(pageNums.map(async (i) => {
+          try {
+            const p = await getText("https://pcweb.api.mgtv.com/episode/list?page=" + i + "&size=50&video_id=" + encodeURIComponent(id), headers);
+            return parseJson(p);
+          } catch (e) {
+            return null;
+          }
+        }));
+      }
+
       // 优先用视频 info 接口：页面 HTML 的 pdfh 解析在 FongMi 上字段错位/为空
       let vod = null;
       const vid = first.video_id || first.videoId || first.clip_id || first.clipId;
@@ -1605,18 +1621,8 @@ export default class MgtvSpider extends Spider {
         });
       };
       addPage(data);
-      const totalPage = parseInt(data.total_page || "1", 10) || 1;
-      if (totalPage > 1) {
-        const pageNums = [];
-        for (let i = 2; i <= totalPage; i++) pageNums.push(i);
-        const pageResults = await Promise.all(pageNums.map(async (i) => {
-          try {
-            const p = await getText("https://pcweb.api.mgtv.com/episode/list?page=" + i + "&size=50&video_id=" + encodeURIComponent(id), headers);
-            return parseJson(p);
-          } catch (e) {
-            return null;
-          }
-        }));
+      if (pagesPromise) {
+        const pageResults = await pagesPromise;
         pageResults.forEach((pj) => {
           if (pj && pj.data) addPage(pj.data);
         });
@@ -1664,8 +1670,13 @@ export default class MgtvSpider extends Spider {
     // 移动搜索接口每页 10 条（pc=10）；热门源 /v3/home/search 实测每页 12 条且支持 page 翻页，均无总数
     const MGTV_SEARCH_PAGE_SIZE = 10;
     const HOT_SEARCH_PAGE_SIZE = 12;
+    // 搜索总预算 6000ms、单请求上限 5500ms；兜底需剩余 ≥800ms 才发起，且超时不超过剩余预算
+    const SEARCH_BUDGET = 6000;
+    const SEARCH_REQ_TIMEOUT = 5500;
+    const HOT_FALLBACK_MIN_REMAIN = 800;
+    const searchStart = Date.now();
     const url = "https://mobileso.bz.mgtv.com/msite/search/v2?q=" + encodeURIComponent(key) + "&pn=" + pn + "&pc=" + MGTV_SEARCH_PAGE_SIZE;
-    const html = await getText(url, {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"});
+    const html = await getText(url, {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"}, SEARCH_REQ_TIMEOUT);
     const j = parseJson(html);
     const list = [];
     const seen = new Set();
@@ -1697,29 +1708,33 @@ export default class MgtvSpider extends Spider {
       });
     }
     let usedHot = false;
-    // 芒果搜索接口 403/无结果时回退热门源
+    // 芒果搜索接口 403/无结果时回退热门源；受搜索总预算约束，移动搜索超时后剩余不足则不再兜底
     if (!list.length) {
-      usedHot = true;
-      const s = await hotPost("/v3/home/search", {keyword: key, page: String(pn)});
-      const arr = (s && s.data && s.data.list) || [];
-      rawCount = arr.length;
-      upstreamTotal = pickTotal(s && s.data);
-      arr.forEach((it) => {
-        if (!it || !it.vod_id) return;
-        const name = String(it.vod_name || "").replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim();
-        if (!titleMatchesKeyword(name, key)) return;
-        const vid = "hot:" + String(it.vod_id);
-        if (seen.has(vid)) return;
-        seen.add(vid);
-        list.push({
-          vod_id: vid,
-          vod_name: name,
-          vod_pic: it.vod_pic || "",
-          vod_remarks: it.vod_remarks || it.vod_year || "",
-          type_name: it.vod_class || it.vod_area || "",
-          vod_actor: it.vod_actor || "",
+      const remain = SEARCH_BUDGET - (Date.now() - searchStart);
+      if (remain >= HOT_FALLBACK_MIN_REMAIN) {
+        usedHot = true;
+        const hotTimeout = Math.min(SEARCH_REQ_TIMEOUT, remain);
+        const s = await hotPost("/v3/home/search", {keyword: key, page: String(pn)}, hotTimeout);
+        const arr = (s && s.data && s.data.list) || [];
+        rawCount = arr.length;
+        upstreamTotal = pickTotal(s && s.data);
+        arr.forEach((it) => {
+          if (!it || !it.vod_id) return;
+          const name = String(it.vod_name || "").replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim();
+          if (!titleMatchesKeyword(name, key)) return;
+          const vid = "hot:" + String(it.vod_id);
+          if (seen.has(vid)) return;
+          seen.add(vid);
+          list.push({
+            vod_id: vid,
+            vod_name: name,
+            vod_pic: it.vod_pic || "",
+            vod_remarks: it.vod_remarks || it.vod_year || "",
+            type_name: it.vod_class || it.vod_area || "",
+            vod_actor: it.vod_actor || "",
+          });
         });
-      });
+      }
     }
     const pageSize = usedHot ? HOT_SEARCH_PAGE_SIZE : MGTV_SEARCH_PAGE_SIZE;
     const pagecount = upstreamTotal > 0

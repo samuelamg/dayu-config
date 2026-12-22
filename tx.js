@@ -2824,10 +2824,11 @@ async function getText(url, headers = {"User-Agent": UA}, timeout = 10000) {
   }
 }
 
-async function postJson(url, body, headers = {}) {
+// timeout 可选：默认 10000ms（首页/分类等沿用），搜索可单独收紧
+async function postJson(url, body, headers = {}, timeout = 10000) {
   try {
     const h = Object.assign({"User-Agent": UA, "Content-Type": "application/json", "Origin": "https://v.qq.com", "Referer": "https://v.qq.com/"}, headers);
-    const r = await net.req(url, {method: "post", body: JSON.stringify(body), headers: h, timeout: 10000});
+    const r = await net.req(url, {method: "post", body: JSON.stringify(body), headers: h, timeout});
     if (!r || r.error || r.code < 200 || r.code >= 300) return null;
     return JSON.parse(r.content || "");
   } catch (e) {
@@ -3633,7 +3634,8 @@ export default class TxSpider extends Spider {
         appVersion: "",
       },
     };
-    const j = await postJson(SEARCH_API, body, {"User-Agent": UA_SEARCH});
+    // 搜索接口单请求收紧到 5500ms，超时/异常由 postJson 吞掉返回 null，保持空结果不阻塞全局搜索
+    const j = await postJson(SEARCH_API, body, {"User-Agent": UA_SEARCH}, 5500);
     const d = (j && j.data) || {};
     const nonMain = ["：", "#", "特辑", "“", "剪辑", "片花", "独家", "专访", "纯享", "制作", "幕后", "宣传", "MV", "主题曲", "插曲", "彩蛋", "精彩", "集锦", "盘点", "回顾", "解说", "评测", "反应", "reaction"];
     const isRelevant = (title) => titleMatchesKeyword(title, key);

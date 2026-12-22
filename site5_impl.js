@@ -132,6 +132,8 @@ async function category(e,r,n,a){
 // 搜索支持真分页：/v3/home/search 传 page 参数（默认每页 12 条）；接口不返回 total/pagecount，
 // 故 total 为按页累计得到的下界，pagecount 按是否满页推导（满页则 +1 表示可能还有下一页）
 const RB_SEARCH_PAGE_SIZE=12;
+// 搜索单请求超时 5500ms；超时/网络异常直接返回空结果，不阻塞全局搜索
+const RB_SEARCH_TIMEOUT=5500;
 async function search(keyword,quick,pg=1){
   const p=parseInt(pg,10)||1;
   const kw=String(keyword==null?"":keyword);
@@ -144,8 +146,15 @@ async function search(keyword,quick,pg=1){
     if(fl.length)return JSON.stringify(Object.assign({},_c,{list:fl}));
   }
   if(!t)return JSON.stringify({list:[],page:p});
-  const r=await req(`${t}/v3/home/search`,{method:"post",data:rbSign({keyword:kw,page:p.toString()}),postType:"form",headers:HEADERS});
-  const j=JSON.parse(r.content);
+  const emptyOut=JSON.stringify({list:[],page:p,pagecount:p,limit:RB_SEARCH_PAGE_SIZE,total:(p-1)*RB_SEARCH_PAGE_SIZE});
+  let r,j;
+  try{
+    r=await req(`${t}/v3/home/search`,{method:"post",data:rbSign({keyword:kw,page:p.toString()}),postType:"form",headers:HEADERS,timeout:RB_SEARCH_TIMEOUT});
+    if(!r||r.error||Number(r.code)<200||Number(r.code)>=300)return emptyOut;
+    j=JSON.parse(r.content);
+  }catch(e){
+    return emptyOut;
+  }
   const rawList=rbVodList((j&&j.data&&j.data.list)||[]);
   const list=rawList.filter((x)=>x&&titleMatchesKeyword(x.vod_name,kw)).map((x)=>Object.assign({},x,{vod_name:cleanSearchTitle(x.vod_name)}));
   // pagecount 以源站原始页是否满页为准，避免过滤后丢页仍可翻到下一页
