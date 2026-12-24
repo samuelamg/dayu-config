@@ -46,7 +46,7 @@
       "searchable": 0,
       "quickSearch": 0,
       "filterable": 0,
-      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://api.niuniuzy.me/api.php/provide/vod/|https://kuaichezy.com/api.php/provide/vod/|timeout=6000|retry=0|budget=15000"
+      "ext": "https://api.wsyzy.net/api.php/provide/vod|https://api.niuniuzy.me/api.php/provide/vod/|timeout=6000|retry=0|budget=15000"
     },
     {
       "key": "smys",

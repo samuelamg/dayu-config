@@ -440,11 +440,21 @@ export function __jsEvalReturn() {
         const backups = (byName[n] || []).filter((x) => x !== u.url).slice(0, 3);
         return n + "$" + encodePlayId({v: String(id), i: u.vurl_id, n, u: u.url, b: backups});
       }).join("#");
+      // 年份规范化：接口 vod_year 可能为完整日期或 1970-01-01 占位，取 4 位年份；占位/缺失时回退 vod_addtime
+      let year = "";
+      const ym = /^(19|20)\d{2}/.exec(String(vi.vod_year || ""));
+      if (ym) year = ym[0];
+      if (!year || (year === "1970" && /^1970-01-01/.test(String(vi.vod_year || "")))) {
+        const am = /^(19|20)\d{2}/.exec(String(vi.vod_addtime || ""));
+        year = am ? am[0] : "";
+      }
       const v = {
         vod_id: String(id),
         vod_name: vi.vod_name || "",
         vod_pic: vi.pic || "",
-        vod_year: vi.vod_year || "",
+        vod_year: year,
+        type_name: (Array.isArray(vi.videoTag) ? vi.videoTag : []).slice(0, 2).join(" "),
+        vod_remarks: vi.vod_continu || "",
         vod_area: vi.vod_area || "",
         vod_actor: vi.vod_actor || "",
         vod_director: vi.vod_director || "",

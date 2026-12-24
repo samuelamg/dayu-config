@@ -65,6 +65,87 @@ function isMediaUrl(u) {
   return /^https?:\/\//i.test(u || "") && /\.(m3u8|mp4|flv|ts|mpd|mov|mkv|m4v)(?=$|[?&#])/i.test(String(u));
 }
 
+function isM3u8Url(u) {
+  return /^https?:\/\/[^?#]+\.m3u8(?:$|[?#])/i.test(String(u || ""));
+}
+
+function absM3u8Url(base, ref) {
+  const s = String(ref || "").trim();
+  if (/^https?:\/\//i.test(s)) return s;
+  try { if (typeof URL === "function") return new URL(s, base).href; } catch (e) {}
+  const m = /^(https?):\/\/([^/]+)(\/.*)?$/i.exec(String(base || ""));
+  if (!m) return s;
+  if (s.indexOf("//") === 0) return m[1] + ":" + s;
+  const origin = m[1] + "://" + m[2];
+  if (s.charAt(0) === "/") return origin + s;
+  const path = String(m[3] || "/").split("?")[0];
+  return origin + path.slice(0, path.lastIndexOf("/") + 1) + s;
+}
+
+function makeAdProxyUrl(spider, target, ua, ref) {
+  const params = {url: String(target || "")};
+  if (ua) params.ua = String(ua);
+  if (ref) params.ref = String(ref);
+  if (spider && typeof spider.proxyUrl === "function") return spider.proxyUrl(params, true);
+  const qs = Object.keys(params).map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(String(params[k]))).join("&");
+  const key = spider && spider.siteKey ? "&siteKey=" + encodeURIComponent(String(spider.siteKey)) : "";
+  return "http://127.0.0.1:9978/proxy?do=js" + key + "&" + qs;
+}
+
+function wrapAdProxy(spider, r) {
+  if (!r || r.parse !== 0 || !isM3u8Url(r.url)) return r;
+  if (String(r.url).indexOf("127.0.0.1") >= 0 && String(r.url).indexOf("/proxy?") >= 0) return r;
+  const h = r.header || {};
+  const url = makeAdProxyUrl(spider, r.url, h["User-Agent"], h["Referer"]);
+  return Object.assign({}, r, {url});
+}
+
+// 去掉 m3u8 里插播的广告分段：lz 有 ad-injected 注释；ff/bf 通过成对 DISCONTINUITY 之间的短分段识别。
+// 只改 m3u8 文本，不代理 TS 流量；广告段去掉后仍是原 CDN 直链。
+function filterM3u8Ads(text, baseUrl, spider, ua, ref) {
+  const lines = String(text || "").split(/\r?\n/);
+  const isMaster = lines.some((l) => /^#EXT-X-STREAM-INF:/i.test(l.trim()));
+  if (isMaster) {
+    return lines.map((l) => {
+      const t = l.trim();
+      if (!t || t.charAt(0) === "#") return l;
+      return makeAdProxyUrl(spider, absM3u8Url(baseUrl, t), ua, ref);
+    }).join("\n");
+  }
+  const disc = [];
+  for (let i = 0; i < lines.length; i++) if (/^#EXT-X-DISCONTINUITY\b/i.test(lines[i].trim())) disc.push(i);
+  const remove = new Array(lines.length);
+  const isAdMark = (l) => /ad[-_ ]?inject|ppvod-ad|广告/i.test(String(l || ""));
+  for (let k = 0; k + 1 < disc.length; k++) {
+    const a = disc[k], b = disc[k + 1];
+    let dur = 0, hasSeg = false;
+    let markIdx = a - 1;
+    while (markIdx >= 0 && !lines[markIdx].trim()) markIdx--;
+    const adMark = markIdx >= 0 && isAdMark(lines[markIdx]);
+    for (let i = a + 1; i < b; i++) {
+      const t = lines[i].trim();
+      if (/^#EXTINF:/i.test(t)) {
+        const m = /^#EXTINF:\s*([0-9.]+)/i.exec(t);
+        if (m) dur += Number(m[1]) || 0;
+      } else if (t && t.charAt(0) !== "#") hasSeg = true;
+    }
+    if (!hasSeg) continue;
+    if (adMark || (dur > 0 && dur <= 60)) {
+      if (adMark) remove[markIdx] = 1;
+      for (let i = a; i <= b; i++) remove[i] = 1;
+    }
+  }
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (remove[i]) continue;
+    const l = lines[i];
+    const t = l.trim();
+    if (!t || t.charAt(0) === "#") { out.push(l); continue; }
+    out.push(absM3u8Url(baseUrl, t));
+  }
+  return out.join("\n");
+}
+
 // 校验解析器返回地址可播放，排除网页地址
 function isPlayableUrl(u) {
   if (!u || typeof u !== "string") return false;
@@ -1119,6 +1200,21 @@ async function hotPost(path, data, timeout = 10000) {
 }
 
 // 单条线路（一个播放源）尝试：直连线优先直接返回媒体地址，解析线遍历全部 parse_urls 后再退直出
+// 直链轻量探活：Range 取前 1KB，确认 2xx 且为 m3u8/mp4 才视为可播，避免把 VIP/CDN 403 死链缓存后直接交给播放器
+async function isDirectPlayable(r) {
+  if (!r || r.parse !== 0 || !/^https?:\/\//i.test(String(r.url || ""))) return false;
+  try {
+    const hdr = Object.assign({}, r.header || {}, {"Range": "bytes=0-1023"});
+    const rr = await net.req(r.url, {headers: hdr, timeout: 2500});
+    if (!rr || rr.error) return false;
+    const code = Number(rr.code || 0);
+    if (code !== 200 && code !== 206) return false;
+    const ct = String((rr.headers && (rr.headers["Content-Type"] || rr.headers["content-type"])) || "");
+    const body = String(rr.content || "").slice(0, 256);
+    return /mpegurl|video\/|octet-stream/i.test(ct) || /#EXTM3U|ftyp/i.test(body);
+  } catch (e) { return false; }
+}
+
 async function resolveHotRow(row) {
   const urls = (Array.isArray(row && row.urls) ? row.urls : []).filter((u) => u && u.url);
   if (!urls.length) return null;
@@ -1128,8 +1224,20 @@ async function resolveHotRow(row) {
   const parses = (Array.isArray(row.parse_urls) ? row.parse_urls : []).filter((p) => /^http/.test(p || ""));
   const direct = urls.filter((u) => isMediaUrl(u.url));
   const rest = urls.filter((u) => !isMediaUrl(u.url));
-  // 直连线：m3u8/mp4 等媒体地址直接可用
-  if (direct.length) return {parse: 0, url: String(direct[0].url), header: hdr};
+  // 直连线：探首条首字节确认可播后再返回，避免把 404/403 死链（如已失效的 bf 线路）当直链直接播黑屏
+  for (const d of direct.slice(0, 1)) {
+    const u = String(d.url || "");
+    if (!u) continue;
+    try {
+      const probeHdr = Object.assign({}, hdr, {"Range": "bytes=0-1023"});
+      const r = await net.req(u, {headers: probeHdr, timeout: PARSE_TIMEOUT});
+      const ct = String((r && r.headers && (r.headers["Content-Type"] || r.headers["content-type"])) || "");
+      const body = String((r && r.content) || "").slice(0, 512);
+      if (r && !r.error && (r.code === 200 || r.code === 206) && (/mpegurl|video\/|octet-stream/i.test(ct) || /#EXTM3U|ftyp/i.test(body))) {
+        return {parse: 0, url: u, header: hdr};
+      }
+    } catch (e) {}
+  }
   // 解析线：逐条尝试该线路的全部解析接口，再退直出 http 地址（限制条数避免太慢）
   for (const u of rest.slice(0, 3)) {
     const url = String(u.url || "");
@@ -1745,11 +1853,27 @@ export default class MgtvSpider extends Spider {
     return result;
   }
 
+  async proxy(params) {
+    const p = params || {};
+    const target = String(p.url || "").trim();
+    if (!/^https?:\/\//i.test(target) || target.indexOf(".m3u8") < 0) return [400, "text/plain; charset=utf-8", "bad m3u8 url"];
+    try {
+      const headers = {"User-Agent": p.ua || "Mozilla/5.0"};
+      if (p.ref) headers["Referer"] = p.ref;
+      const r = await net.req(target, {headers, timeout: 8000});
+      if (!r || r.error || Number(r.code) < 200 || Number(r.code) >= 300) return [502, "text/plain; charset=utf-8", "m3u8 fetch failed"];
+      const out = filterM3u8Ads(String(r.content || ""), target, this, p.ua || "", p.ref || "");
+      return [200, "application/vnd.apple.mpegurl; charset=utf-8", out, {"Cache-Control": "no-cache"}];
+    } catch (e) {
+      return [502, "text/plain; charset=utf-8", "m3u8 proxy error"];
+    }
+  }
+
   async playerContent(flag, id, vipFlags) {
     const raw = String(id || "");
     if (raw.indexOf("hotplay:") === 0) {
       const resolved = await resolveHotPlay(raw);
-      if (resolved) return resolved;
+      if (resolved) return wrapAdProxy(this, resolved);
       // 解析全部失败时不能返回 {parse:0, url:""}（空 URL 直链会被播放器当媒体地址导致 unsupported）；
       // 尽量从 payload 还原可嗅探的原始 http 地址交给 FongMi WebView/解析器（parse:1）
       let fbUrl = "";
@@ -1770,8 +1894,9 @@ export default class MgtvSpider extends Spider {
     }
     const pageUrl = raw.split("?")[0];
     const cached = readPlayCache(pageUrl);
-    if (cached) return cached;
+    if (cached && await isDirectPlayable(cached)) return wrapAdProxy(this, cached);
     let resolved = await resolveMgtv(pageUrl);
+    if (resolved && !(await isDirectPlayable(resolved))) resolved = null;
     if (!resolved) {
       let title = "";
       try {
@@ -1782,7 +1907,7 @@ export default class MgtvSpider extends Spider {
     }
     if (resolved) {
       writePlayCache(pageUrl, resolved);
-      return resolved;
+      return wrapAdProxy(this, resolved);
     }
     // resolveMgtv 与热门源兜底均失败：pageUrl 为有效网页地址时交给 FongMi WebView/解析器嗅探（parse:1），
     // 不能把 HTML 网页当 parse:0 直链
