@@ -1,3 +1,4 @@
+import {wrapM3u8Url, handleProxy} from "./adproxy.js";
 // 本资源来源于互联网公开渠道，仅可用于个人学习爬虫技术。
 // 严禁将其用于任何商业用途，下载后请于 24 小时内删除，搜索结果均来自源站，本人不承担任何责任。
 let t="";
@@ -243,9 +244,10 @@ async function play(flag,id,vipFlags){
     direct=url;
     if(!isDirectMedia&&/(?:www\.iqiyi|v\.qq|v\.youku|www\.mgtv|www\.bilibili)\.com/.test(url))parse=1;
   }
-  return JSON.stringify({parse,url:direct,header:headers});
+  const outUrl=parse===0&&direct?wrapM3u8Url(globalThis.__adSiteSpider,direct,headers):direct;
+  return JSON.stringify({parse,url:outUrl,header:headers});
 }
 
 export function __jsEvalReturn(){
-  return {init,home,homeVod,category,search,detail,play};
+  return {init,home,homeVod,category,search,detail,play,proxy:async (params)=>handleProxy(params,globalThis.__adSiteSpider)};
 }

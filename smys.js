@@ -1,4 +1,5 @@
 import {Spider, net, joinUrl, local} from "catvod";
+import {wrapM3u8Url, handleProxy} from "./adproxy.js";
 
 const DEFAULT_BASE = "http://c.smys.top/";
 const DEFAULT_BASE_HOST = "smtv";
@@ -1008,9 +1009,14 @@ export default class SmysSpider extends Spider {
     let url = id == null ? "" : String(id).trim();
     if (!url) return {parse: 1, url: "", header: {}};
     if (isMediaUrl(url)) {
-      return {parse: 0, url: url, header: {"User-Agent": PLAY_UA}};
+      const header = {"User-Agent": PLAY_UA};
+      return {parse: 0, url: wrapM3u8Url(this, url, header), header};
     }
     return {parse: 1, url: url, header: {}};
+  }
+
+  async proxy(params) {
+    return handleProxy(params, this);
   }
 }
 
