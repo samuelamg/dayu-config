@@ -1144,14 +1144,22 @@ for (const groups of Object.values(FILTERS)) {
   }
 }
 
-async function getText(url, headers = {}, timeout = 10000) {
+async function getTextResp(url, headers = {}, timeout = 10000) {
   try {
     const r = await net.req(url, {headers, timeout});
-    if (!r || r.error || r.code < 200 || r.code >= 300) return "";
-    return r.content || "";
+    if (!r || r.error) return {ok: false, status: 0, text: "", netError: true};
+    const status = Number(r.code) || 0;
+    if (!status) return {ok: false, status: 0, text: "", netError: true};
+    if (status < 200 || status >= 300) return {ok: false, status, text: "", netError: false};
+    return {ok: true, status, text: r.content || "", netError: false};
   } catch (e) {
-    return "";
+    return {ok: false, status: 0, text: "", netError: true};
   }
+}
+
+async function getText(url, headers = {}, timeout = 10000) {
+  const r = await getTextResp(url, headers, timeout);
+  return r.ok ? r.text : "";
 }
 
 function parseJson(s) {
@@ -1529,6 +1537,41 @@ function mgtvDetailCacheKey(id) {
   return "mgtv_detail_" + safe + "_" + mgtvStrHash(s);
 }
 
+// 移动搜索接口 403/超时/网络异常冷却：local 时间戳，过期后自动重试；读写异常均不影响搜索主流程
+const MGTV_SEARCH_MOBILE_DOWN_KEY = "mgtv_search_mobile_down_until";
+const MGTV_SEARCH_MOBILE_DOWN_MS = 10 * 60 * 1000;
+
+function readMgtvMobileDownUntil() {
+  try {
+    const raw = local.get(MGTV_SEARCH_MOBILE_DOWN_KEY);
+    if (raw === null || raw === undefined || raw === "") return 0;
+    let v = raw;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      if (!s) return 0;
+      try { v = JSON.parse(s); } catch (e) { v = s; }
+    }
+    if (v && typeof v === "object" && v.until !== undefined) v = v.until;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function writeMgtvMobileDownUntil(until) {
+  try {
+    local.set(MGTV_SEARCH_MOBILE_DOWN_KEY, String(until));
+  } catch (e) {}
+}
+
+function clearMgtvMobileDownUntil() {
+  try {
+    if (typeof local.delete === "function") local.delete(MGTV_SEARCH_MOBILE_DOWN_KEY);
+    else local.set(MGTV_SEARCH_MOBILE_DOWN_KEY, "");
+  } catch (e) {}
+}
+
 export default class MgtvSpider extends Spider {
   homeContent(filter) {
     return {class: CLASSES, filters: FILTERS};
@@ -1789,7 +1832,19 @@ export default class MgtvSpider extends Spider {
     const HOT_FALLBACK_MIN_REMAIN = 800;
     const searchStart = Date.now();
     const url = "https://mobileso.bz.mgtv.com/msite/search/v2?q=" + encodeURIComponent(key) + "&pn=" + pn + "&pc=" + MGTV_SEARCH_PAGE_SIZE;
-    const html = await getText(url, {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"}, SEARCH_REQ_TIMEOUT);
+    let html = "";
+    const mobileDownUntil = readMgtvMobileDownUntil();
+    if (Date.now() < mobileDownUntil) {
+      // 移动搜索接口冷却中：跳过请求，直接沿用原有 6s 总预算走热门源兜底
+    } else {
+      const resp = await getTextResp(url, {"User-Agent": MOBILE_UA, "Referer": "https://www.mgtv.com"}, SEARCH_REQ_TIMEOUT);
+      if (resp.status === 403 || resp.netError) {
+        writeMgtvMobileDownUntil(Date.now() + MGTV_SEARCH_MOBILE_DOWN_MS);
+      } else if (resp.status === 200) {
+        clearMgtvMobileDownUntil();
+      }
+      html = resp.ok ? resp.text : "";
+    }
     const j = parseJson(html);
     const list = [];
     const seen = new Set();
@@ -1857,15 +1912,20 @@ export default class MgtvSpider extends Spider {
     const p = params || {};
     const target = String(p.url || "").trim();
     if (!/^https?:\/\//i.test(target) || target.indexOf(".m3u8") < 0) return [400, "text/plain; charset=utf-8", "bad m3u8 url"];
+    // 拉取/过滤失败时回退原始 m3u8（最差有广告但能播），让播放器跟随 302
+    const fallback = () => [302, "text/plain; charset=utf-8", "", {"Location": target}];
     try {
       const headers = {"User-Agent": p.ua || "Mozilla/5.0"};
       if (p.ref) headers["Referer"] = p.ref;
       const r = await net.req(target, {headers, timeout: 8000});
-      if (!r || r.error || Number(r.code) < 200 || Number(r.code) >= 300) return [502, "text/plain; charset=utf-8", "m3u8 fetch failed"];
-      const out = filterM3u8Ads(String(r.content || ""), target, this, p.ua || "", p.ref || "");
+      if (!r || r.error || Number(r.code) < 200 || Number(r.code) >= 300) return fallback();
+      const text = String(r.content || "");
+      const trimmed = text.replace(/^\uFEFF/, "").trimStart();
+      if (!trimmed || !/^#EXTM3U/i.test(trimmed)) return fallback();
+      const out = filterM3u8Ads(text, target, this, p.ua || "", p.ref || "");
       return [200, "application/vnd.apple.mpegurl; charset=utf-8", out, {"Cache-Control": "no-cache"}];
     } catch (e) {
-      return [502, "text/plain; charset=utf-8", "m3u8 proxy error"];
+      return fallback();
     }
   }
 

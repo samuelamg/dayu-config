@@ -89,14 +89,19 @@ export async function handleProxy(params, spider) {
   const p = params || {};
   const target = String(p.url || "").trim();
   if (!/^https?:\/\//i.test(target) || target.indexOf(".m3u8") < 0) return [400, "text/plain; charset=utf-8", "bad m3u8 url"];
+  // 拉取/过滤失败时回退原始 m3u8（最差有广告但能播），让播放器跟随 302
+  const fallback = () => [302, "text/plain; charset=utf-8", "", {"Location": target}];
   try {
     const headers = {"User-Agent": p.ua || "Mozilla/5.0"};
     if (p.ref) headers["Referer"] = p.ref;
     const r = await net.req(target, {headers, timeout: 8000});
-    if (!r || r.error || Number(r.code) < 200 || Number(r.code) >= 300) return [502, "text/plain; charset=utf-8", "m3u8 fetch failed"];
-    const out = filterM3u8Ads(String(r.content || ""), target, spider, p.ua || "", p.ref || "");
+    if (!r || r.error || Number(r.code) < 200 || Number(r.code) >= 300) return fallback();
+    const text = String(r.content || "");
+    const trimmed = text.replace(/^\uFEFF/, "").trimStart();
+    if (!trimmed || !/^#EXTM3U/i.test(trimmed)) return fallback();
+    const out = filterM3u8Ads(text, target, spider, p.ua || "", p.ref || "");
     return [200, "application/vnd.apple.mpegurl; charset=utf-8", out, {"Cache-Control": "no-cache"}];
   } catch (e) {
-    return [502, "text/plain; charset=utf-8", "m3u8 proxy error"];
+    return fallback();
   }
 }
